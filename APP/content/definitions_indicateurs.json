@@ -1,0 +1,336 @@
+{
+  "intro_html": "<div class=\"doc-block\">\n            <h3>Principe general</h3>\n            <p>\n                Cette section documente les indicateurs produits par l'application et\n                les formules appliquees par le moteur. Les codes entre parentheses\n                correspondent aux variables SYSCOHADA ou aux colonnes lues dans la base\n                DuckDB. Pour les productions par Groupes et Divisions, les indicateurs\n                hors ratios sont obtenus par somme des valeurs des activites rattachees.\n                Pour les ratios, le calcul est fait au niveau entreprise, puis les\n                statistiques de synthese sont calculees sur la distribution des ratios.\n            </p>\n        </div>",
+  "tabs": [
+    {
+      "key": "effectifs",
+      "label": "Effectifs",
+      "title": "Bloc Effectifs et salaires",
+      "rows": [
+        {
+          "Indicateur": "Effectif interne par categorie",
+          "Definition": "Personnel propre declare par categorie professionnelle, nationalite et sexe.",
+          "Source": "effectif_interne_salaire, ligne_cat_prof",
+          "Formule": "Somme des colonnes EFECT_*_INT par COD_CAT et par unite produite."
+        },
+        {
+          "Indicateur": "Masse salariale interne",
+          "Definition": "Total des salaires du personnel propre par categorie, nationalite et sexe.",
+          "Source": "effectif_interne_salaire",
+          "Formule": "Somme des colonnes SAL_NAT_*, SAL_UEMOA_*, SAL_HORS_UEMOA_*."
+        },
+        {
+          "Indicateur": "Effectif externe facture",
+          "Definition": "Personnel externe facture, ventile par categorie, nationalite et sexe.",
+          "Source": "effectif_externe_facture, ligne_cat_prof",
+          "Formule": "Somme des colonnes EFECT_*_EXT par COD_CAT et par unite produite."
+        },
+        {
+          "Indicateur": "Montant facture externe",
+          "Definition": "Montant facture pour le personnel externe masculin et feminin.",
+          "Source": "effectif_externe_facture",
+          "Formule": "Somme de FACT_M et FACT_F."
+        },
+        {
+          "Indicateur": "Nombre d'entreprises par systeme comptable",
+          "Definition": "Nombre d'entreprises concernees, entreprises au systeme NORMAL et entreprises au systeme SMT.",
+          "Source": "entreprise, requete nbr_entr_grp.sql",
+          "Formule": "COUNT DISTINCT GREF_REGCOM, filtre COD_CLS_ACTI LIKE code% et SYS_PRAT."
+        }
+      ],
+      "post_html": "<div class=\"doc-block\">\n    <p>\n        Pour les activites, le filtre est applique sur <code>COD_SECT_ACTI</code>\n        ou sur le prefixe de <code>COD_CLS_ACTI</code>. Pour les groupes et\n        divisions, l'application additionne les resultats des activites\n        composantes.\n    </p>\n</div>"
+    },
+    {
+      "key": "bilan",
+      "label": "Bilan",
+      "title": "Bloc Bilan",
+      "rows": [
+        {
+          "Indicateur": "Postes d'actif",
+          "Definition": "Montants bruts, amortissements/depreciations et montants nets des lignes d'actif.",
+          "Source": "actif, ligne_actifs",
+          "Formule": "Somme par REF_LIG des MNT_BRUT_EXO, MNT_AMORT_DEPR_EXO et MNT_NET_EXO."
+        },
+        {
+          "Indicateur": "Postes de passif",
+          "Definition": "Montants nets des lignes de passif.",
+          "Source": "passif, ligne_passifs",
+          "Formule": "Somme par REF_LIG de MNT_NET_EXO."
+        },
+        {
+          "Indicateur": "Actif immobilise",
+          "Definition": "Total des immobilisations et postes rattaches.",
+          "Source": "actif",
+          "Formule": "AZ + GA selon la formule utilisee dans les ratios."
+        },
+        {
+          "Indicateur": "Actif circulant",
+          "Definition": "Stocks, creances et autres actifs circulants.",
+          "Source": "actif",
+          "Formule": "BK + GB + GC selon la formule de structure de bilan."
+        },
+        {
+          "Indicateur": "Tresorerie actif",
+          "Definition": "Disponibilites et tresorerie active.",
+          "Source": "actif",
+          "Formule": "BT + GD + GF."
+        },
+        {
+          "Indicateur": "Capitaux propres et ressources assimilees",
+          "Definition": "Capitaux propres, dettes financieres et ressources stables.",
+          "Source": "passif",
+          "Formule": "DF + HA + HB + HC."
+        },
+        {
+          "Indicateur": "Passif circulant",
+          "Definition": "Dettes et ressources courantes.",
+          "Source": "passif",
+          "Formule": "DP + HD."
+        },
+        {
+          "Indicateur": "Tresorerie passif",
+          "Definition": "Concours bancaires et tresorerie passive.",
+          "Source": "passif",
+          "Formule": "DT."
+        }
+      ]
+    },
+    {
+      "key": "resultat",
+      "label": "Resultat",
+      "title": "Bloc Resultat",
+      "rows": [
+        {
+          "Indicateur": "Postes du compte de resultat",
+          "Definition": "Montants des lignes du compte de resultat SYSCOHADA.",
+          "Source": "resultat, ligne_resultat",
+          "Formule": "Somme par REF_LIG de MNT_NET_EXO."
+        },
+        {
+          "Indicateur": "Chiffre d'affaires hors taxe",
+          "Definition": "Ventes de marchandises, produits et services hors taxe.",
+          "Source": "resultat",
+          "Formule": "XB + KA + KB."
+        },
+        {
+          "Indicateur": "Valeur ajoutee corrigee",
+          "Definition": "Valeur ajoutee utilisee dans les ratios et analyses de repartition.",
+          "Source": "resultat",
+          "Formule": "XC + VA + KX - (JA + JB + JD + JE + JF)."
+        },
+        {
+          "Indicateur": "Resultat net corrige",
+          "Definition": "Resultat net reconstitue pour certains ratios de rentabilite.",
+          "Source": "resultat",
+          "Formule": "XI + VA + VB - VC - JG + KX - (JA + JB + JD + JE + JF + JC)."
+        },
+        {
+          "Indicateur": "Charges de personnel",
+          "Definition": "Charges de personnel corrigees des reclassements utilises par l'application.",
+          "Source": "resultat",
+          "Formule": "RK - JC."
+        },
+        {
+          "Indicateur": "Impots hors TVA/FNI/BIC",
+          "Definition": "Impots et taxes retenus dans les ratios de charges.",
+          "Source": "resultat",
+          "Formule": "RI + RH - JD."
+        }
+      ]
+    },
+    {
+      "key": "tft",
+      "label": "TFT",
+      "title": "Bloc Tableau des flux de tresorerie",
+      "rows": [
+        {
+          "Indicateur": "Lignes TFT",
+          "Definition": "Flux de tresorerie par ligne du modele TFT.",
+          "Source": "tft, ligne_tft",
+          "Formule": "Somme par REF_LIG de MNT_EXO."
+        },
+        {
+          "Indicateur": "Flux d'exploitation",
+          "Definition": "Flux lies a l'activite courante de l'entreprise.",
+          "Source": "tft",
+          "Formule": "Somme des lignes TFT d'exploitation definies dans ligne_tft."
+        },
+        {
+          "Indicateur": "Flux d'investissement",
+          "Definition": "Flux lies aux acquisitions et cessions d'actifs.",
+          "Source": "tft",
+          "Formule": "Somme des lignes TFT d'investissement definies dans ligne_tft."
+        },
+        {
+          "Indicateur": "Flux de financement",
+          "Definition": "Flux lies aux capitaux propres, emprunts et remboursements.",
+          "Source": "tft",
+          "Formule": "Somme des lignes TFT de financement definies dans ligne_tft."
+        },
+        {
+          "Indicateur": "Variation de tresorerie",
+          "Definition": "Evolution globale de la tresorerie sur l'exercice.",
+          "Source": "tft",
+          "Formule": "Somme des flux TFT selon les lignes du referentiel ligne_tft."
+        }
+      ]
+    },
+    {
+      "key": "ratios",
+      "label": "Ratios",
+      "title": "Bloc Ratios",
+      "rows": [
+        {
+          "Indicateur": "Coefficient d'immobilisation",
+          "Definition": "Poids des immobilisations dans l'actif total.",
+          "Source": "actif",
+          "Formule": "(AZ + GA) / (BZ + GZ)"
+        },
+        {
+          "Indicateur": "Coefficient d'independance financiere",
+          "Definition": "Part des ressources propres dans les ressources stables et dettes assimilees.",
+          "Source": "passif",
+          "Formule": "(CP + HA) / (DF + HA + HC)"
+        },
+        {
+          "Indicateur": "Coefficient d'endettement general",
+          "Definition": "Poids de l'endettement global dans le total du passif.",
+          "Source": "passif",
+          "Formule": "(DD + DP + HD) / (DZ + HZ)"
+        },
+        {
+          "Indicateur": "Coefficient d'endettement a court terme",
+          "Definition": "Poids des dettes courantes dans le total du passif.",
+          "Source": "passif",
+          "Formule": "(DP + HD) / (DZ + HZ)"
+        },
+        {
+          "Indicateur": "Coefficient de liquidite",
+          "Definition": "Capacite de couverture des engagements courants par les actifs courants ajustes.",
+          "Source": "actif, passif",
+          "Formule": "(BK - DP + HA + HC - GA) / (BK + DP + GB + GC + HD)"
+        },
+        {
+          "Indicateur": "Coefficient d'autofinancement des investissements",
+          "Definition": "Couverture des investissements par l'autofinancement.",
+          "Source": "actif, resultat",
+          "Formule": "(FA + KX - (JA + JB + JD + JF + JC)) / (AZ + GA)"
+        },
+        {
+          "Indicateur": "Taux d'investissement de l'exercice",
+          "Definition": "Poids des immobilisations dans la valeur ajoutee corrigee.",
+          "Source": "actif, resultat",
+          "Formule": "(AZ + GA) / (XC + VA + KX - (JA + JB + JD + JE + JF))"
+        },
+        {
+          "Indicateur": "Consommations intermediaires / CA HT",
+          "Definition": "Poids des achats consommes et consommations intermediaires dans le chiffre d'affaires.",
+          "Source": "resultat, comp_charges",
+          "Formule": "(CONSO_INTER + RA + RB + RC + RD - JA + VA) / (XB + KA + KB)"
+        },
+        {
+          "Indicateur": "Charges du personnel / CA HT",
+          "Definition": "Poids des charges de personnel dans le chiffre d'affaires.",
+          "Source": "resultat",
+          "Formule": "(RK - JC) / (XB + KA + KB)"
+        },
+        {
+          "Indicateur": "Impots hors TVA/FNI/BIC / CA HT",
+          "Definition": "Poids des impots retenus dans le chiffre d'affaires.",
+          "Source": "resultat",
+          "Formule": "(RI + RH - JD) / (XB + KA + KB)"
+        },
+        {
+          "Indicateur": "Frais financiers / CA HT",
+          "Definition": "Poids des frais financiers dans le chiffre d'affaires.",
+          "Source": "resultat, comp_charges",
+          "Formule": "(frais_RM + frais_JE) / (XB + KA + KB)"
+        },
+        {
+          "Indicateur": "Amortissements - provisions / CA HT",
+          "Definition": "Poids des amortissements nets de provisions dans le chiffre d'affaires.",
+          "Source": "note_13, resultat",
+          "Formule": "(14 - provision) / XB"
+        },
+        {
+          "Indicateur": "Autres charges / CA HT",
+          "Definition": "Poids des autres charges dans le chiffre d'affaires.",
+          "Source": "resultat",
+          "Formule": "(RJ - JE - JB - JF) / (XB + KA + KB)"
+        },
+        {
+          "Indicateur": "Taux de marge commerciale",
+          "Definition": "Marge commerciale rapportee aux marchandises revendues en l'etat.",
+          "Source": "resultat",
+          "Formule": "(XA + KA + KB - JA + VA) / (RA + RB + JA)"
+        },
+        {
+          "Indicateur": "Importance des stocks en jours d'achat",
+          "Definition": "Niveau des stocks exprime en jours d'achat.",
+          "Source": "actif, resultat",
+          "Formule": "((BB + GB) * 360) / (RA + RC + RE - JA)"
+        },
+        {
+          "Indicateur": "Duree moyenne du credit client",
+          "Definition": "Creances clients exprimees en jours de chiffre d'affaires TTC estime.",
+          "Source": "actif, resultat",
+          "Formule": "(BI + GC) / ((XB + KA + KB) * 1.18), converti en jours"
+        },
+        {
+          "Indicateur": "Duree moyenne du credit fournisseur",
+          "Definition": "Dettes fournisseurs exprimees en jours d'achat.",
+          "Source": "passif, resultat",
+          "Formule": "((DJ + HD) * 360) / (RA + RC + RE - JA)"
+        },
+        {
+          "Indicateur": "Rentabilite en capital",
+          "Definition": "Resultat net corrige rapporte au capital corrige.",
+          "Source": "resultat, passif",
+          "Formule": "(XI + VA + VB - VC - JG + KX - (JA + JB + JD + JF + JC + JE)) / (CA - (RN + RL) + HA - JG)"
+        },
+        {
+          "Indicateur": "Rentabilite de l'activite",
+          "Definition": "Resultat net corrige rapporte au chiffre d'affaires.",
+          "Source": "resultat",
+          "Formule": "(XI + VA + VB - VC - JG + KX - (JA + JB + JD + JF + JC + JE)) / (XB + KA + KB)"
+        },
+        {
+          "Indicateur": "Taux de remuneration du capital",
+          "Definition": "Resultats distribues rapportes au capital corrige.",
+          "Source": "passif, resultat",
+          "Formule": "FN / (CA - (RN + RL))"
+        },
+        {
+          "Indicateur": "Productivite par employe",
+          "Definition": "Valeur ajoutee par effectif total.",
+          "Source": "resultat, effectif_interne_salaire",
+          "Formule": "XC / effectif YO"
+        },
+        {
+          "Indicateur": "Productivite de l'appareil productif",
+          "Definition": "Valeur ajoutee rapportee aux immobilisations corporelles nettes.",
+          "Source": "resultat, actif",
+          "Formule": "XC / AI"
+        },
+        {
+          "Indicateur": "Vetuste de l'appareil productif",
+          "Definition": "Amortissement des immobilisations corporelles rapportee aux immobilisations corporelles brutes.",
+          "Source": "actif",
+          "Formule": "13 / AI_BRUT"
+        },
+        {
+          "Indicateur": "Personnel ivoirien / effectifs totaux",
+          "Definition": "Part du personnel ivoirien dans les effectifs totaux.",
+          "Source": "effectif_interne_salaire",
+          "Formule": "YO personnel ivoirien / YO effectif total"
+        },
+        {
+          "Indicateur": "Personnel ivoirien d'encadrement / encadrement total",
+          "Definition": "Part du personnel ivoirien dans l'encadrement.",
+          "Source": "effectif_interne_salaire",
+          "Formule": "(YA + YH personnel ivoirien) / (YA + YH effectif total)"
+        }
+      ],
+      "pre_html": "<div class=\"doc-block\">\n    <h3>Mode de calcul des ratios</h3>\n    <p>\n        Chaque ratio est calcule entreprise par entreprise avec la fonction\n        <code>calcul(v1, v2)</code>. Cette fonction retourne un pourcentage\n        lorsque le ratio est de type taux. Les ratios exprimes en jours ou\n        en unites divisent ensuite le resultat par 100 lorsque le code le\n        prevoit. Pour chaque activite, groupe ou division, l'application\n        calcule ensuite : moyenne, minimum, premier quartile, mediane,\n        troisieme quartile, maximum et ecart-type population.\n    </p>\n</div>"
+    }
+  ]
+}

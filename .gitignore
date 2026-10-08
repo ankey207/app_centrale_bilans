@@ -1,0 +1,22 @@
+# Environnement Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+
+# Bases DuckDB generees par preparer_base_duckdb/migrate_to_duckdb.py
+database/*.duckdb
+database/*.duckdb.wal
+*.duckdb.wal
+
+# Donnees source des exercices (volumineuses, donnees d'entreprises).
+# Les referentiels de data/reference restent versionnes.
+data/exercice_*/
+
+# Fichiers de verrouillage Office
+~$*
+
+# Divers
+*.log
+.DS_Store
+Thumbs.db
