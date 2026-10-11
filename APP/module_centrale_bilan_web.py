@@ -1137,7 +1137,7 @@ def classement_VA(serveur_name:str,user:str,password:str,bd_name:str,fichier:xlw
         Ce code est fait pour remplacer certains SIGLE qui sont en entier par le Nom de l'entreprise.
         Si le SIGLE est par exemple 0 on le remplace par le nom de l'entreprise en question
         '''
-        if SIGLE[i].isdigit():
+        if not SIGLE[i] or SIGLE[i].isdigit(): # SIGLE absent (NULL dans DuckDB) : on prend aussi le nom
             SIGLE[i]=NOM[i]
         
     if code_secteur==None:
@@ -1848,7 +1848,7 @@ def ControleFinancier(serveur_name:str,user:str,password:str,bd_name:str,fichier
     part_capitaux_autre_americ=[calcul(get_value(v,"43")+get_value(v,"49"),tot_cap_action) for v in dict_data.values()]
         # JAPON (51)
     capitaux_japon=[get_value(v,"51") for v in dict_data.values()]
-    part_capitaux_japon=[calcul(get_value(v,"51"),tot_cap_action) for v in dict_data]
+    part_capitaux_japon=[calcul(get_value(v,"51"),tot_cap_action) for v in dict_data.values()]
         # CHINE (50)
     capitaux_chine=[get_value(v,"50") for v in dict_data.values()]
     part_capitaux_chine=[calcul(get_value(v,"50"),tot_cap_action) for v in dict_data.values()]
@@ -2110,7 +2110,7 @@ def RepartitionEffectif(serveur_name:str,user:str,password:str,bd_name:str,fichi
     d=pd.DataFrame({"c":secteurs})
     for ele in les_secteurs_consideres:
             if ele not in secteurs:
-                d.loc[data.shape[0]]=[ele]
+                d.loc[d.shape[0]]=[ele]
             else:
                 pass
     
@@ -2297,7 +2297,7 @@ def Chiffre_affaire_resultat_net_repartition(serveur_name:str,user:str,password:
     d=pd.DataFrame({"c":secteurs})
     for ele in les_secteurs_consideres:
             if ele not in secteurs:
-                d.loc[data.shape[0]]=[ele]
+                d.loc[d.shape[0]]=[ele]
             else:
                 pass
 
@@ -3273,7 +3273,7 @@ def  tft_selon_controle_entreprise(serveur_name:str,user:str,password:str,bd_nam
 
     id_ligne=[140,142,143,144,145,146,148,149,150,151,152,153,154,155,157,158,159,160,161,163,164,165,166,167,168,169] # Les lignes qui doivent contenir les données (tft) selon le format du tableau de 2018
     for j in range(len(valeur_ord)):
-        insert_in_excel(fichier,valeur[j],f"Divisions{type_controle[0]}",id_ligne[j],"I")
+        insert_in_excel(fichier,valeur_ord[j],f"Divisions{type_controle[0]}",id_ligne[j],"I")
 
     print(f"tft prêt pour la division {type_controle[0]}")
 

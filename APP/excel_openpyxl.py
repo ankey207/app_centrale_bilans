@@ -44,7 +44,14 @@ class SheetCollection:
         self.book = book
 
     def __getitem__(self, name: str):
-        return OpenPyXLSheet(self.book.workbook[name])
+        workbook = self.book.workbook
+        if name not in workbook.sheetnames:
+            # Comme Excel/xlwings, on ignore la casse du nom de feuille ("classement" -> "Classement").
+            for sheetname in workbook.sheetnames:
+                if sheetname.lower() == name.lower():
+                    name = sheetname
+                    break
+        return OpenPyXLSheet(workbook[name])
 
 
 class OpenPyXLSheet:
@@ -106,14 +113,19 @@ def write_value(worksheet, start_cell: str, data: Any):
     col_letters, row = coordinate_from_string(start_cell)
     start_col = column_index_from_string(col_letters)
 
+    # Comme xlwings avec options(index=False), un DataFrame ou une Series est
+    # ecrit avec son en-tete sur la premiere ligne. Le moteur de production en
+    # depend : il supprime ensuite cette ligne ou l'aligne sur l'en-tete du modele.
     if isinstance(data, pd.DataFrame):
-        for row_offset, values in enumerate(data.itertuples(index=False, name=None)):
+        for col_offset, name in enumerate(data.columns):
+            set_cell_value(worksheet, row, start_col + col_offset, name)
+        for row_offset, values in enumerate(data.itertuples(index=False, name=None), start=1):
             for col_offset, value in enumerate(values):
                 set_cell_value(worksheet, row + row_offset, start_col + col_offset, value)
         return
 
     if isinstance(data, pd.Series):
-        data = data.tolist()
+        data = [data.name] + data.tolist()
 
     if isinstance(data, list):
         if not data:

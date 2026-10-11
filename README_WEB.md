@@ -127,7 +127,7 @@ actif, passif, tft, resultat, effectif_interne_salaire,
 effectif_externe_facture, entreprise, activites, secteur_activite,
 sous_division_activite, comp_charges, note_03c_t3, note_13, note_28,
 ligne_actifs, ligne_passifs, ligne_resultat, ligne_tft, ligne_cat_prof,
-ligne_comp_charges, ligne_note_13, pays
+ligne_comp_charges, pays
 ```
 
 Les autres fichiers/tables sont ignores.

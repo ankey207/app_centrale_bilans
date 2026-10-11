@@ -5,4 +5,4 @@ from tft as t inner join entreprise
 on entreprise.GREF_REGCOM=t.GREF_REGCOM inner join activites on activites.COD_CLS_ACTI=entreprise.COD_CLS_ACTI inner join
 secteur_activite on secteur_activite.COD_SECT_ACTI=activites.COD_SECT_ACTI) as a1
  group by a1.REF_LIG,a1.secteur) as b on ligne_tft.REF_LIG=b.REF_LIG 
- order by b.secteur asc,ligne_tft.RANG asc;
+ order by b.secteur asc,try_cast(ligne_tft.RANG as double) asc;

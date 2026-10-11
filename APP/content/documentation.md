@@ -92,8 +92,8 @@
                 <code>note_28</code>, ainsi que les tables de lignes de reference
                 comme <code>ligne_actifs</code>, <code>ligne_passifs</code>,
                 <code>ligne_resultat</code>, <code>ligne_tft</code>,
-                <code>ligne_cat_prof</code>, <code>ligne_comp_charges</code>,
-                <code>ligne_note_13</code> et <code>pays</code>.
+                <code>ligne_cat_prof</code>, <code>ligne_comp_charges</code>
+                et <code>pays</code>.
             </p>
         </div>
         <div class="doc-block">

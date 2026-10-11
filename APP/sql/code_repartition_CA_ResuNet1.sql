@@ -26,4 +26,4 @@ on secteur_activite.COD_SECT_ACTI=activites.COD_SECT_ACTI) as c1 group by c1.sec
 inner join entreprise on a2.GREF_REGCOM=entreprise.GREF_REGCOM inner join activites
 on entreprise.COD_CLS_ACTI=activites.COD_CLS_ACTI inner join secteur_activite
 on secteur_activite.COD_SECT_ACTI=activites.COD_SECT_ACTI) as c2 group by c2.secteur,c2.GREF_REGCOM) as b2  
-on b1.code_ent=b2.code_ent) as resu order by secteur,iden;
+on b1.code_ent=b2.code_ent) as resu order by secteur,iden collate nocase;

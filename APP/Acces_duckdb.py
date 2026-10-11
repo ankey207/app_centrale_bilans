@@ -265,7 +265,13 @@ def _convert_isnumeric(query: str) -> str:
 
 
 def _convert_try_convert_float(query: str) -> str:
-    """Convertit try_convert(float, expr) en try_cast(expr AS DOUBLE)."""
+    """Convertit try_convert(float, expr) en coalesce(try_cast(expr AS DOUBLE), 0).
+
+    Sous SQL Server, TRY_CONVERT(float, '') vaut 0 alors que DuckDB renvoie
+    NULL pour une valeur vide. Sans le coalesce, une somme portant uniquement
+    sur des montants vides vaut NULL et le moteur Python (qui additionne et
+    compare les resultats) echoue.
+    """
     needle = "try_convert(float,"
     result = []
     index = 0
@@ -290,7 +296,7 @@ def _convert_try_convert_float(query: str) -> str:
                 depth -= 1
                 if depth == 0:
                     expr = query[expr_start:pos].strip()
-                    result.append(f"try_cast({expr} AS DOUBLE)")
+                    result.append(f"coalesce(try_cast({expr} AS DOUBLE), 0)")
                     index = pos + 1
                     break
             pos += 1

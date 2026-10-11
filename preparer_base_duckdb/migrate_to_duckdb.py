@@ -50,7 +50,10 @@ EXERCICE_SOURCE_FILES = {
     "effectif_externe_facture": BASES_2023_DIR / "Effectif_externe_facture_2024.csv",
     "entreprise": BASES_2023_DIR / "entreprise_2024.csv",
     "comp_charges": BASES_2023_DIR / "comp_charges_2024.csv",
-    #"note_13": BASES_2023_DIR / "note_13_V.xlsx",
+    "note_13": BASES_2023_DIR / "note13_2024.csv",
+    "note_03c_t3": BASES_2023_DIR / "note03c_2024.csv",
+    "note_28": BASES_2023_DIR / "note28_2024.csv",
+
 }
 
 # Fichiers de reference ne dependant pas de l'exercice.
@@ -64,7 +67,6 @@ REFERENCE_SOURCE_FILES = {
     "ligne_tft": DATA_INVARIABLE_DIR / "LIGNE_TFT.xlsx",
     "ligne_cat_prof": DATA_INVARIABLE_DIR / "LIGNE_CAT_PROF.xlsx",
     "ligne_comp_charges": DATA_INVARIABLE_DIR / "LIGNE_COMP_CHARGES.xlsx",
-    "ligne_note_13": DATA_INVARIABLE_DIR / "LIGNE_NOTE_13.xlsx",
     "pays": DATA_INVARIABLE_DIR / "PAYS.xlsx",
 }
 
@@ -95,9 +97,12 @@ TABLE_COLUMNS = {
     "ligne_tft": ["REF_LIG", "LIB_LIG", "RMQ", "NOTE", "COD_SYST", "REFGRAS", "RANG"],
     "ligne_cat_prof": ["REF_LIG", "COD_CAT", "NOM_CAT", "PERSONNEL_PROPRE", "COD_SYST", "REFGRAS"],
     "ligne_comp_charges": ["NO_CPTE", "REF_CHRG", "LIB_CHRG", "COD_SYST", "TABLEAU", "REFGRAS", "RANG", "CONSO_INTER", "COMPL_NOTE_33"],
-    "ligne_note_13": ["REF_LIG", "LIB_LIG", "TABLEAU", "COD_SYST", "REFGRAS"],
     "pays": ["COD_PAYS", "LIB_PAYS", "ORG_PAYS"],
 }
+
+
+# Tables qui ne sont plus utilisees : supprimees lors d'une migration avec --replace.
+OBSOLETE_TABLES = ["ligne_note_13"]
 
 
 NUMERIC_COLUMNS = {
@@ -118,9 +123,23 @@ NUMERIC_COLUMNS = {
 }
 
 
+# Codes utilises dans les jointures et filtres SQL. SQL Server les comparait
+# sans tenir compte de la casse ('k66000201' = 'K66000201'), DuckDB non :
+# on les met en majuscules pour conserver le meme resultat.
+CODE_COLUMNS = {
+    "GREF_REGCOM", "GREF_REGCOM1", "REF_LIG", "COD_CAT", "NO_CPTE",
+    "COD_CLS_ACTI", "COD_SECT_ACTI", "COD_SDIV_ACTI", "COD_DIV_ACTI",
+    "COD_PAYS", "SYS_PRAT", "CTROL_ENT",
+}
+
+
 COLUMN_ALIASES = {
     "comp_charges": {
         "MNT_CHRG_EXO_EXO": "MNT_CHRG_EXO_PRE",
+    },
+    "note_13": {
+        # Nom de l'actionnaire : sert a ecarter les lignes TOTAL et APPORTEURS.
+        "ACTIONNAIRE": "RAISON_SOCIALE",
     },
 }
 
@@ -192,19 +211,24 @@ def discover_files(source_dirs: list[Path]) -> dict[str, Path]:
     return found
 
 
+# Lecture en texte brut: sans cela pandas devine des types numeriques et
+# transforme les codes ('03' -> '3.0') et les cases vides ('nan').
+TEXT_READ_OPTIONS = {"dtype": str, "keep_default_na": False, "na_values": [""]}
+
+
 def read_source_file(path: Path) -> pd.DataFrame:
     if path.suffix.lower() == ".csv":
         return read_csv(path)
-    return pd.read_excel(path)
+    return pd.read_excel(path, **TEXT_READ_OPTIONS)
 
 
 def read_csv(path: Path) -> pd.DataFrame:
     for encoding in ("utf-8-sig", "utf-8", "cp1252", "latin1"):
         try:
-            return pd.read_csv(path, sep=None, engine="python", encoding=encoding)
+            return pd.read_csv(path, sep=None, engine="python", encoding=encoding, **TEXT_READ_OPTIONS)
         except UnicodeDecodeError:
             continue
-    return pd.read_csv(path, sep=None, engine="python", encoding="latin1")
+    return pd.read_csv(path, sep=None, engine="python", encoding="latin1", **TEXT_READ_OPTIONS)
 
 
 def normalize_columns(df: pd.DataFrame) -> pd.DataFrame:
@@ -255,13 +279,15 @@ def prepare_dataframe(df: pd.DataFrame, table: str) -> pd.DataFrame:
         else:
             df[col] = df[col].where(pd.notnull(df[col]), None)
             df[col] = df[col].apply(lambda value: None if value is None else str(value).strip())
+            if col in CODE_COLUMNS:
+                df[col] = df[col].apply(lambda value: None if value is None else value.upper())
 
     return df
 
 
 def create_tables(conn: duckdb.DuckDBPyConnection, replace: bool):
     if replace:
-        for table in TABLE_COLUMNS:
+        for table in [*TABLE_COLUMNS, *OBSOLETE_TABLES]:
             conn.execute(f'DROP TABLE IF EXISTS "{table}"')
     conn.execute(DDL_PATH.read_text(encoding="utf-8"))
 
