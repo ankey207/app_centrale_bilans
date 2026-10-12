@@ -1,25 +1,29 @@
 # -*- coding: utf-8 -*-
 from __future__ import annotations
 
-from contextlib import redirect_stderr, redirect_stdout
 from datetime import date
+import hashlib
 import io
 import json
 import queue
 import re
+import shutil
 import tempfile
 import threading
 import time
 import traceback
 import unicodedata
+import weakref
 from pathlib import Path
 
 import duckdb
 import streamlit as st
 
 import Acces_duckdb
+from journal_par_thread import capturer_sorties
 import module_image_economique as imageeco
 import module_centrale_bilan_web as moteur
+from population_entreprises import CODE_ACTIVITE_NON_RENSEIGNEE, preparer_population
 
 
 APP_DIR = Path(__file__).resolve().parent
@@ -40,7 +44,7 @@ def load_css():
     css_path = ASSETS_DIR / "style.css"
     if css_path.exists():
         st.markdown(
-            f"<style>{css_path.read_text(encoding='utf-8')}</style>",
+            f"<style>{css_path.read_text(encoding='utf-8-sig')}</style>",
             unsafe_allow_html=True,
         )
 
@@ -71,13 +75,56 @@ def render_header():
     )
 
 
+class SessionUploads:
+    """Own imported files for one session, including their final cleanup."""
+
+    def __init__(self):
+        self.directory = tempfile.TemporaryDirectory(prefix="centrale_imports_")
+        self._cleanup = weakref.finalize(self, self.directory.cleanup)
+        self.files: dict[str, tuple[tuple, Path]] = {}
+
+    def save(self, upload, suffix: str) -> Path | None:
+        previous = self.files.get(suffix)
+        if upload is None:
+            if previous is not None:
+                previous[1].unlink(missing_ok=True)
+                del self.files[suffix]
+            return None
+
+        file_id = getattr(upload, "file_id", None)
+        if file_id is not None:
+            identity = (file_id, upload.name, upload.size)
+        else:
+            identity = (hashlib.sha256(upload.getbuffer()).digest(),)
+        if previous is not None and previous[0] == identity and previous[1].exists():
+            return previous[1]
+
+        with tempfile.NamedTemporaryFile(delete=False, suffix=suffix, dir=self.directory.name) as tmp:
+            path = Path(tmp.name)
+            try:
+                tmp.write(upload.getbuffer())
+            except Exception:
+                tmp.close()
+                path.unlink(missing_ok=True)
+                raise
+        self.files[suffix] = (identity, path)
+        if previous is not None:
+            previous[1].unlink(missing_ok=True)
+        return path
+
+
 def save_upload(upload, suffix: str) -> Path | None:
-    if upload is None:
-        return None
-    tmp = tempfile.NamedTemporaryFile(delete=False, suffix=suffix)
-    tmp.write(upload.getbuffer())
-    tmp.close()
-    return Path(tmp.name)
+    uploads = st.session_state.get("_session_uploads")
+    if uploads is None:
+        if upload is None:
+            return None
+        uploads = SessionUploads()
+        st.session_state["_session_uploads"] = uploads
+    path = uploads.save(upload, suffix)
+    if not uploads.files:
+        uploads.directory.cleanup()
+        del st.session_state["_session_uploads"]
+    return path
 
 
 def fix_mojibake(text: str) -> str:
@@ -262,6 +309,8 @@ class ProductionTracker:
         block = self.extract_completed_block(normalized, code)
         if not code or not block:
             return
+        if image_economique_level(self.production) and (block != "image" or code not in self.unit_blocks):
+            return
         self.unit_blocks.setdefault(code, set()).add(block)
         self.block_units.setdefault(block, set()).add(code)
 
@@ -274,10 +323,11 @@ class ProductionTracker:
 
     def mark_complete(self):
         expected = set(self.expected_blocks)
-        for code in self.unit_codes:
-            self.unit_blocks.setdefault(code, set()).update(expected)
-            for block in expected:
-                self.block_units.setdefault(block, set()).add(code)
+        if not image_economique_level(self.production):
+            for code in self.unit_codes:
+                self.unit_blocks.setdefault(code, set()).update(expected)
+                for block in expected:
+                    self.block_units.setdefault(block, set()).add(code)
         if self.expected_blocks:
             self.current_block = self.expected_blocks[-1]
         self.current_step = "Production terminee avec succes"
@@ -392,16 +442,17 @@ def normalize_text(text: str) -> str:
 
 def list_divisions_from_db(db_path: str) -> list[str]:
     with duckdb.connect(db_path, read_only=True) as conn:
+        preparer_population(conn)
         rows = conn.execute(
             """
-            SELECT DISTINCT s.COD_DIV_ACTI
+            SELECT DISTINCT trim(s.COD_DIV_ACTI) AS COD_DIV_ACTI
             FROM activites a
             INNER JOIN secteur_activite sec
                 ON a.COD_SECT_ACTI = sec.COD_SECT_ACTI
             INNER JOIN sous_division_activite s
-                ON sec.COD_SDIV_ACTI = s.COD_SDIV_ACTI
-            WHERE s.COD_DIV_ACTI IS NOT NULL
-            ORDER BY s.COD_DIV_ACTI
+                ON sec.COD_SDIV_ACTI = trim(s.COD_SDIV_ACTI)
+            WHERE nullif(trim(s.COD_DIV_ACTI), '') IS NOT NULL
+            ORDER BY COD_DIV_ACTI
             """
         ).fetchall()
     return [str(row[0]) for row in rows]
@@ -409,16 +460,17 @@ def list_divisions_from_db(db_path: str) -> list[str]:
 
 def list_groups_from_db(db_path: str) -> list[str]:
     with duckdb.connect(db_path, read_only=True) as conn:
+        preparer_population(conn)
         rows = conn.execute(
             """
-            SELECT DISTINCT s.COD_SDIV_ACTI
+            SELECT DISTINCT trim(s.COD_SDIV_ACTI) AS COD_SDIV_ACTI
             FROM activites a
             INNER JOIN secteur_activite sec
                 ON a.COD_SECT_ACTI = sec.COD_SECT_ACTI
             INNER JOIN sous_division_activite s
-                ON sec.COD_SDIV_ACTI = s.COD_SDIV_ACTI
-            WHERE s.COD_SDIV_ACTI IS NOT NULL
-            ORDER BY s.COD_SDIV_ACTI
+                ON sec.COD_SDIV_ACTI = trim(s.COD_SDIV_ACTI)
+            WHERE nullif(trim(s.COD_SDIV_ACTI), '') IS NOT NULL
+            ORDER BY COD_SDIV_ACTI
             """
         ).fetchall()
     return [str(row[0]) for row in rows]
@@ -426,15 +478,15 @@ def list_groups_from_db(db_path: str) -> list[str]:
 
 def list_activities_from_db(db_path: str) -> list[str]:
     with duckdb.connect(db_path, read_only=True) as conn:
+        preparer_population(conn)
         rows = conn.execute(
             """
-            SELECT DISTINCT a.COD_SECT_ACTI
-            FROM activites a
-            INNER JOIN secteur_activite s
-                ON a.COD_SECT_ACTI = s.COD_SECT_ACTI
-            WHERE a.COD_SECT_ACTI IS NOT NULL
-            ORDER BY a.COD_SECT_ACTI
-            """
+            SELECT COD_SECT_ACTI
+            FROM secteur_activite
+            WHERE COD_SECT_ACTI <> ?
+            ORDER BY COD_SECT_ACTI
+            """,
+            [CODE_ACTIVITE_NON_RENSEIGNEE],
         ).fetchall()
     return [str(row[0]) for row in rows]
 
@@ -484,6 +536,7 @@ def execute_production(
                 excel_path,
                 image_level,
                 selected_codes,
+                work_dir=Path(excel_path).parent / "images",
             )
         if production == "Synthese et analyse":
             return moteur.centrale_synthese_analyse(db_path, "", "", db_path, excel_path)
@@ -529,7 +582,7 @@ def run_production(
     selected_activities: list[str] | None = None,
 ):
     log = BoundedLog()
-    with redirect_stdout(log), redirect_stderr(log):
+    with capturer_sorties(log):
         execution_result = execute_production(production, db_path, excel_path, detail, selected_divisions, selected_groups, selected_activities)
     if isinstance(execution_result, (str, Path)):
         return True, format_ui_text(log.getvalue()), Path(execution_result)
@@ -553,7 +606,7 @@ def run_production_with_tracking(
 
     def worker():
         try:
-            with redirect_stdout(queue_log), redirect_stderr(queue_log):
+            with capturer_sorties(queue_log):
                 execution_result = execute_production(
                     production,
                     db_path,
@@ -615,6 +668,16 @@ def resolve_tracking_units(
     selected_activities: list[str] | None,
 ) -> list[str]:
     unit_kind = production_unit_kind(production)
+    if image_economique_level(production):
+        enterprises = imageeco.load_enterprises_from_duckdb(db_path, unit_kind)
+        available_codes = {code for code, _ in enterprises.groupby("Division", sort=False) if str(code).strip()}
+        selected_codes = {
+            "division": selected_divisions,
+            "groupe": selected_groups,
+            "activite": selected_activities,
+        }[unit_kind]
+        codes = [str(code).strip() for code in (selected_codes or sorted(available_codes)) if str(code).strip()]
+        return [code for code in codes if code in available_codes]
     if unit_kind == "division":
         return selected_divisions or list_divisions_from_db(db_path)
     if unit_kind == "groupe":
@@ -640,6 +703,43 @@ def output_filename(template_name: str, today: date | None = None) -> str:
     current_date = today or date.today()
     stem = Path(template_name).stem
     return f"{stem}_{current_date:%Y-%m-%d}.xlsx"
+
+
+def render_production_result(result: dict | None):
+    if result is None:
+        return
+    if result["status"] == "error":
+        st.error(result["message"])
+        if result.get("error") is not None:
+            st.exception(result["error"])
+    else:
+        if result["status"] == "incomplete":
+            errors = result["errors"]
+            st.warning(
+                f"Production incomplete : {len(errors)} bloc(s) en echec ("
+                + ", ".join(errors)
+                + "). Les autres feuilles ont ete produites."
+            )
+            with st.expander("Detail des erreurs"):
+                for bloc, message in errors.items():
+                    st.markdown(f"- **{bloc}** : `{message}`")
+        elif result["mime_type"] == "application/zip":
+            st.success("Images economiques produites avec succes.")
+        else:
+            st.success("Fichier Excel produit avec succes.")
+        st.caption(f"Fichier disponible : {result['download_name']}")
+        st.download_button(
+            result["button_label"],
+            data=result["data"],
+            file_name=result["download_name"],
+            mime=result["mime_type"],
+            use_container_width=True,
+            key="download_excel_button",
+            on_click="ignore",
+        )
+    if result.get("log"):
+        with st.expander("Journal de production"):
+            st.code(result["log"], language=None)
 
 
 def render_production_tab():
@@ -675,6 +775,8 @@ def render_production_tab():
     with left:
         db_upload = st.file_uploader("Base DuckDB", type=["duckdb", "db"])
         excel_upload = st.file_uploader("Maquette Excel", type=["xlsx"])
+        db_path = save_upload(db_upload, ".duckdb")
+        template_path = save_upload(excel_upload, ".xlsx")
 
     with right:
         production = st.selectbox(
@@ -728,13 +830,12 @@ def render_production_tab():
                         selected_activities = []
                 else:
                     try:
-                        selection_db_path = save_upload(db_upload, ".duckdb")
                         if is_division_mode:
-                            options = list_divisions_from_db(str(selection_db_path))
+                            options = list_divisions_from_db(str(db_path))
                         elif is_group_mode:
-                            options = list_groups_from_db(str(selection_db_path))
+                            options = list_groups_from_db(str(db_path))
                         else:
-                            options = list_activities_from_db(str(selection_db_path))
+                            options = list_activities_from_db(str(db_path))
                         selected_values = st.multiselect(
                             f"Selection des {unit_label}",
                             options,
@@ -765,6 +866,7 @@ def render_production_tab():
     load_css()
 
     if lancer:
+        st.session_state.pop("production_result", None)
         if db_upload is None or excel_upload is None:
             st.error("La base DuckDB et le fichier Excel sont obligatoires.")
             st.stop()
@@ -779,55 +881,56 @@ def render_production_tab():
             st.error("Selectionnez au moins une activite ou gardez l'option Toutes les activites.")
             st.stop()
 
-        db_path = save_upload(db_upload, ".duckdb")
-        excel_path = save_upload(excel_upload, ".xlsx")
-
         message_erreur = Acces_duckdb.test_connexion1(str(db_path))
         if message_erreur is not None:
             st.error(message_erreur)
             st.stop()
 
         st.markdown('<div class="section-title">Suivi de la production</div>', unsafe_allow_html=True)
-        ok, production_log, production_error, production_traceback, produced_output_path = run_production_with_tracking(
-            production,
-            str(db_path),
-            str(excel_path),
-            detail,
-            selected_divisions,
-            selected_groups,
-            selected_activities,
-        )
+        production_log = ""
+        try:
+            with tempfile.TemporaryDirectory(prefix="centrale_production_") as work_dir:
+                excel_path = Path(work_dir) / "modele.xlsx"
+                shutil.copyfile(template_path, excel_path)
+                ok, production_log, production_error, production_traceback, produced_output_path = run_production_with_tracking(
+                    production,
+                    str(db_path),
+                    str(excel_path),
+                    detail,
+                    selected_divisions,
+                    selected_groups,
+                    selected_activities,
+                )
+                if production_error is not None or not ok:
+                    st.session_state["production_result"] = {
+                        "status": "error",
+                        "message": "La production a ete interrompue par une erreur." if production_error is not None else "La production a echoue.",
+                        "error": production_error,
+                        "traceback": production_traceback,
+                        "log": production_log,
+                    }
+                else:
+                    output_path = Path(produced_output_path) if produced_output_path else excel_path
+                    is_zip = output_path.suffix.lower() == ".zip"
+                    st.session_state["production_result"] = {
+                        "status": "incomplete" if isinstance(ok, moteur.ProductionIncomplete) else "success",
+                        "errors": dict(ok.erreurs) if isinstance(ok, moteur.ProductionIncomplete) else {},
+                        "data": output_path.read_bytes(),
+                        "download_name": output_path.name if produced_output_path else output_filename(excel_upload.name),
+                        "mime_type": "application/zip" if is_zip else "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                        "button_label": "Telecharger les fichiers ZIP" if is_zip else "Telecharger le fichier Excel",
+                        "log": production_log,
+                    }
+        except Exception as err:
+            st.session_state["production_result"] = {
+                "status": "error",
+                "message": "La production a ete interrompue par une erreur.",
+                "error": err,
+                "traceback": fix_mojibake(traceback.format_exc()),
+                "log": production_log,
+            }
 
-        if production_error is not None:
-            st.error("La production a ete interrompue par une erreur.")
-            st.exception(production_error)
-            st.stop()
-
-        if not ok:
-            st.error("La production a echoue.")
-            st.stop()
-
-        output_path = Path(produced_output_path) if produced_output_path else excel_path
-        if str(output_path).lower().endswith(".zip"):
-            st.success("Images economiques produites avec succes.")
-            download_name = output_path.name
-            mime_type = "application/zip"
-            button_label = "Telecharger les fichiers ZIP"
-        else:
-            st.success("Fichier Excel produit avec succes.")
-            download_name = output_path.name if produced_output_path else output_filename(excel_upload.name)
-            mime_type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-            button_label = "Telecharger le fichier Excel"
-
-        with open(output_path, "rb") as output:
-            st.download_button(
-                button_label,
-                data=output,
-                file_name=download_name,
-                mime=mime_type,
-                use_container_width=True,
-                key="download_excel_button",
-            )
+    render_production_result(st.session_state.get("production_result"))
 
 
 

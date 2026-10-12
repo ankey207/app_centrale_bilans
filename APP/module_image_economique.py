@@ -6,15 +6,18 @@ import re
 import shutil
 import tempfile
 import zipfile
+from contextlib import ExitStack
 from pathlib import Path
 from zipfile import BadZipFile
 
 import duckdb
 import pandas as pd
 from openpyxl import Workbook, load_workbook
+from openpyxl.cell.cell import MergedCell
 from openpyxl.utils import column_index_from_string
 
 import module_centrale_bilan_web as centrale
+from population_entreprises import CODE_ACTIVITE_NON_RENSEIGNEE, preparer_population
 
 
 APP_DIR = Path(__file__).resolve().parent
@@ -44,7 +47,7 @@ EFFECTIF_GENDER_COLUMNS = ["P", "R"]
 
 BILAN_HL_MAP = {8: 46, 9: 47, 11: 48, 12: 49, 13: 50, 15: 51, 16: 52, 18: 53, 20: 54, 22: 55, 23: 56, 24: 57, 26: 58, 27: 59, 28: 60, 29: 61, 30: 62, 31: 63, 32: 64, 33: 65, 34: 66, 35: 67, 36: 68, 37: 69, 38: 70, 39: 71, 40: 72, 41: 73, 42: 74}
 BILAN_K_MAP = {50: 46, 51: 47, 52: 48, 53: 49, 54: 50, 55: 51, 56: 52, 57: 53, 58: 54, 59: 55, 60: 56, 61: 57, 62: 58, 63: 59, 64: 60, 65: 61, 66: 62, 67: 63, 68: 64, 69: 65, 70: 66, 71: 67, 72: 68, 73: 69, 74: 70, 75: 71, 76: 72, 78: 74}
-BILAN_J_ROWS = [139, 141, 142, 143, 144, 145, 147, 149, 150, 151, 152, 153, 154, 156, 157, 158, 159, 160, 162, 163, 163, 164, 165, 166, 167, 168]
+BILAN_J_ROWS = [139, 141, 142, 143, 144, 145, 146, 147, 149, 150, 151, 152, 153, 154, 156, 157, 158, 159, 160, 162, 163, 163, 164, 165, 166, 167, 168]
 
 RATIO_MAP = {11: 182, 13: 184, 15: 187, 17: 189, 19: 191, 22: 196, 24: 199, 28: 204, 30: 207, 32: 210, 34: 213, 36: 216, 38: 219, 42: 224, 46: 229, 49: 232, 52: 235, 57: 240, 60: 243, 63: 246, 68: 251, 71: 254, 74: 257, 80: 261, 83: 264}
 RATIO_TARGET_COLUMNS = ["P", "R", "T", "V", "X", "Z", "AB"]
@@ -89,13 +92,13 @@ def sepm(value):
 def mont(value):
     value = zero_if_missing(value)
     try:
-        value = int(float(value))
+        value = float(value)
     except (TypeError, ValueError):
         return sepm(0)
-    if abs(value) >= 1e9:
-        return f"{sepm(value / 1e9)} Milliards"
-    if abs(value) >= 1e6:
-        return f"{sepm(value / 1e6)} Millions"
+    for divisor, unit in ((1e9, "Milliards"), (1e6, "Millions")):
+        if abs(value) >= divisor:
+            amount = f"{value / divisor:,.2f}".rstrip("0").rstrip(".")
+            return f"{amount.replace(',', ' ').replace('.', ',')} {unit}"
     return sepm(value)
 
 
@@ -160,7 +163,8 @@ def clear_range(ws, start_row, end_row, start_col, end_col):
         return
     for row in ws.iter_rows(min_row=start_row, max_row=end_row, min_col=col_idx(start_col), max_col=col_idx(end_col)):
         for cell in row:
-            cell.value = None
+            if not isinstance(cell, MergedCell):
+                cell.value = None
 
 
 def require_sheet(workbook, sheet_name):
@@ -220,7 +224,7 @@ def load_enterprises_from_duckdb(database_path: str, niveau: str) -> pd.DataFram
         joins = ""
 
     value = numeric_expr("r.MNT_NET_EXO")
-    eff_value = numeric_expr("ei.TOT_EFECT_INT")
+    eff_value = numeric_expr("ext.TOT_EFECT_EXT")
     query = f"""
         WITH resultat_vars AS (
             SELECT
@@ -245,9 +249,13 @@ def load_enterprises_from_duckdb(database_path: str, niveau: str) -> pd.DataFram
             GROUP BY r.GREF_REGCOM
         ),
         effectifs AS (
-            SELECT ei.GREF_REGCOM, SUM({eff_value}) AS Effectif
-            FROM effectif_interne_salaire ei
-            GROUP BY ei.GREF_REGCOM
+            -- YO = effectif total general (personnel interne + externe). Les autres
+            -- categories (YA..YN) se recouvrent : les additionner compterait les
+            -- memes salaries plusieurs fois.
+            SELECT ext.GREF_REGCOM, SUM({eff_value}) AS Effectif
+            FROM effectif_externe_facture ext
+            WHERE ext.COD_CAT = 'YO'
+            GROUP BY ext.GREF_REGCOM
         )
         SELECT
             CAST({unit_expr} AS VARCHAR) AS Division,
@@ -272,8 +280,10 @@ def load_enterprises_from_duckdb(database_path: str, niveau: str) -> pd.DataFram
         LEFT JOIN resultat_vars rv ON e.GREF_REGCOM = rv.GREF_REGCOM
         LEFT JOIN effectifs ef ON e.GREF_REGCOM = ef.GREF_REGCOM
         WHERE {unit_expr} IS NOT NULL
+          AND e.COD_SECT_ACTI <> '{CODE_ACTIVITE_NON_RENSEIGNEE}'
     """
     with duckdb.connect(database_path, read_only=True) as conn:
+        preparer_population(conn)
         enterprises = conn.execute(query).fetchdf()
 
     enterprises["Division"] = enterprises["Division"].fillna("").astype(str).str.strip()
@@ -285,10 +295,9 @@ def load_enterprises_from_duckdb(database_path: str, niveau: str) -> pd.DataFram
 
 def classify_size(row) -> str:
     ca = zero_if_missing(row.get("Chiffre_Affaire", 0))
-    effectif = zero_if_missing(row.get("Effectif", 0))
-    if ca >= 1_000_000_000 or effectif >= 50:
+    if ca >= 1_000_000_000:
         return "Grandes Entreprises"
-    if ca < 30_000_000 and effectif < 10:
+    if ca < 30_000_000:
         return "Petites Entreprises"
     return "P.M.E."
 
@@ -451,46 +460,76 @@ def populate_bilan_sheet(ws, source_ws, label, exercice):
         zero_if_missing(ws["L109"].value),
         zero_if_missing(ws["L111"].value),
         zero_if_missing(ws["L129"].value),
-        zero_if_missing(ws["J139"].value),
-        zero_if_missing(ws["J141"].value),
-        zero_if_missing(ws["J148"].value),
+        ws["J139"].value,
+        ws["J141"].value,
+        ws["J167"].value,
         zero_if_missing(ws["J169"].value),
     )
     ws["A83"] = (
         f"En {exercice}, le chiffre d'affaires de l'activité {label} s'établit à {mont(bilan_totals[0])} FCFA. "
         f"L'excédent brut d'exploitation est de {mont(bilan_totals[2])} FCFA et le résultat net de {mont(bilan_totals[3])} FCFA."
     )
-    ws["A134"] = (
-        f"La trésorerie nette initiale est de {mont(bilan_totals[4])} FCFA, la capacité d'autofinancement de "
-        f"{mont(bilan_totals[5])} FCFA, et le flux de trésorerie net de {mont(bilan_totals[6])} FCFA."
-    )
+    tft_comments = []
+    for metric, value in zip(
+        ("La trésorerie nette initiale", "La capacité d'autofinancement", "Le flux de trésorerie net"),
+        bilan_totals[4:7],
+    ):
+        number = pd.to_numeric(value, errors="coerce")
+        if pd.isna(number):
+            tft_comments.append(f"{metric} est indisponible (N/A).")
+        else:
+            tft_comments.append(f"{metric} est de {mont(number)} FCFA.")
+    ws["A134"] = " ".join(tft_comments)
     return {"ca": bilan_totals[0], "va": bilan_totals[1], "resultat": bilan_totals[3]}
 
 
 def populate_ratio_sheet(ws, source_ws, label, exercice):
+    ws["A23"] = "Immobilisations nettes"
+    ws["G22"] = "(CAF / immobilisations nettes en %)"
+    ws["G68"] = "(Productivité par salarié, en million CFA, NORMAL)"
     ratio_rows = {row_number: values for row_number, values in enumerate(read_block(source_ws, 182, 264, "E", "K"), start=182)}
     for target_row, source_row in RATIO_MAP.items():
         write_rows_to_columns(ws, target_row, RATIO_TARGET_COLUMNS, [ratio_rows[source_row]])
-    values = [convltc(ws["P11"].value), convltc(ws["R11"].value), convltc(ws["Z11"].value), convltc(ws["P13"].value), convltc(ws["P15"].value), convltc(ws["R15"].value), convltc(ws["Z15"].value), convltc(ws["P80"].value)]
+    def percentage_text(value):
+        if pd.isna(value):
+            return "N/A"
+        try:
+            number = float(str(value).replace(" ", "").replace("\xa0", "").replace(",", "."))
+        except (TypeError, ValueError):
+            return "N/A"
+        if pd.isna(number):
+            return "N/A"
+        return f"{int(number) if number.is_integer() else number}%"
+
+    values = [percentage_text(ws[cell].value) for cell in ("P11", "R11", "Z11", "P13", "P15", "R15", "Z15", "P80")]
     ws["A2"] = (
         f"Le tableau fournit les principaux ratios financiers de l'activité {label} en {exercice}. "
-        f"Le coefficient d'immobilisation moyen est de {values[0]}%, avec des extrêmes de {values[1]}% à {values[2]}%. "
-        f"Le coefficient d'indépendance financière moyen est de {values[3]}% et le coefficient d'endettement de {values[4]}%. "
-        f"La proportion moyenne du personnel ivoirien est de {values[7]}%."
+        f"Le coefficient d'immobilisation moyen est de {values[0]}, avec des extrêmes de {values[1]} à {values[2]}. "
+        f"Le coefficient d'indépendance financière moyen est de {values[3]} et le coefficient d'endettement de {values[4]}. "
+        f"La proportion moyenne du personnel ivoirien est de {values[7]}."
     )
 
 
 def populate_analyse_sheet(ws, label, legal_table, geo_table, size_table, source_totals, exercice):
     write_rows_to_columns(ws, 10, ["C", "E", "G", "I"], legal_table[["Grandes Entreprises", "Petites Entreprises", "P.M.E.", "Total"]].values.tolist())
     geo_table, size_table = adjust_analyse_tables(geo_table, size_table, source_totals)
-    write_rows_to_columns(ws, 25, ["A", "C", "D", "E", "G"], geo_table[["Localité", "Nombre d'entreprises", "Effectif Salarié", "CA HT", "Résultat net"]].values.tolist())
+    geo_columns = ["Localité", "Nombre d'entreprises", "Effectif Salarié", "CA HT", "Résultat net"]
+    clear_range(ws, 25, 39, "A", "G")
+    named_cities = geo_table.loc[~geo_table["Localité"].isin(["AUTRES", "TOTAL"])]
+    write_rows_to_columns(ws, 25, ["A", "C", "D", "E", "G"], named_cities[geo_columns].values.tolist())
+    for label_geo, target_row in (("AUTRES", 38), ("TOTAL", 39)):
+        write_rows_to_columns(ws, target_row, ["A", "C", "D", "E", "G"], geo_table.loc[geo_table["Localité"] == label_geo, geo_columns].values.tolist())
     write_rows_to_columns(ws, 49, ["B", "C", "D", "F", "H"], size_table[["Nombre d'entreprises", "Effectif Salarié", "CA HT", "VA HT", "Résultat Net"]].values.tolist())
-    legal_sorted = legal_table.sort_values(by="Total", ascending=False, kind="stable").reset_index(drop=True)
-    top_forms = legal_sorted.iloc[1:4].reset_index(drop=True)
-    ws["A1"] = (
-        f"En {exercice}, l'activité {label} compte {int(legal_sorted.iloc[0]['Total'])} entreprises, principalement "
-        f"{top_forms.iloc[0]['Code_Juridique']}, {top_forms.iloc[1]['Code_Juridique']} et {top_forms.iloc[2]['Code_Juridique']}."
-    )
+    total_mask = legal_table["Code_Juridique"].astype(str).str.strip().str.upper().eq("TOTAL")
+    legal_sorted = legal_table.loc[~total_mask & legal_table["Total"].gt(0)].sort_values(by="Total", ascending=False, kind="stable")
+    top_forms = legal_sorted.head(3)["Code_Juridique"].tolist()
+    enterprise_count = int(legal_table.loc[total_mask, "Total"].iloc[0]) if total_mask.any() else int(legal_sorted["Total"].sum())
+    ws["A1"] = f"En {exercice}, l'activité {label} compte {enterprise_count} entreprises."
+    if top_forms:
+        forms_text = top_forms[0] if len(top_forms) == 1 else f"{', '.join(top_forms[:-1])} et {top_forms[-1]}"
+        append_text(ws, "A1", f" Les formes juridiques les plus représentées sont : {forms_text}.")
+    else:
+        append_text(ws, "A1", " Aucune forme juridique n'est renseignée.")
     size_distribution = pd.Series({
         "Grandes Entreprises": int(legal_table.iloc[-1]["Grandes Entreprises"]),
         "Petites Entreprises": int(legal_table.iloc[-1]["Petites Entreprises"]),
@@ -500,15 +539,35 @@ def populate_analyse_sheet(ws, label, legal_table, geo_table, size_table, source
         f"Par taille, on observe {int(size_distribution.iloc[0])} {size_distribution.index[0]}, "
         f"{int(size_distribution.iloc[1])} {size_distribution.index[1]} et {int(size_distribution.iloc[2])} {size_distribution.index[2]}."
     )
-    geo_ranked = geo_table.loc[~geo_table["Localité"].isin(["AUTRES", "TOTAL"])].sort_values(by="Nombre d'entreprises", ascending=False, kind="stable")
-    ws["A41"] = f"Les entreprises sont majoritairement implantées à {geo_ranked.iloc[0]['Localité']}. Le résultat net agrégé est de {mont(source_totals['resultat'])} FCFA."
-    size_ranked = size_table.loc[size_table["Taille"] != "TOTAL"].sort_values(by="VA HT", ascending=False, kind="stable")
-    top_size = size_ranked.iloc[0]
-    pme_ca = size_ranked.loc[size_ranked["Taille"] == "PME", "CA HT"].iloc[0]
-    ws["A54"] = (
-        f"La valeur ajoutée de {mont(source_totals['va'])} FCFA est réalisée à {safe_pct(top_size['VA HT'], source_totals['va'], 1)}% "
-        f"par les {SIZE_CODE_TO_LABEL[top_size['Taille']]}. Les PME contribuent à {safe_pct(pme_ca, size_ranked['CA HT'].sum(), 1)}% du chiffre d'affaires."
-    )
+    geo_ranked = geo_table.loc[~geo_table["Localité"].isin(["AUTRES", "TOTAL"]) & geo_table["Nombre d'entreprises"].gt(0)].sort_values(by="Nombre d'entreprises", ascending=False, kind="stable")
+    if geo_ranked.empty:
+        ws["A41"] = "La répartition disponible ne permet pas d'identifier une localité dominante."
+    else:
+        top_city = geo_ranked.iloc[0]
+        ws["A41"] = f"La localité qui regroupe le plus d'entreprises renseignées est {top_city['Localité']}."
+    append_text(ws, "A41", f" Le résultat net agrégé est de {mont(source_totals['resultat'])} FCFA.")
+    size_detail = size_table.loc[size_table["Taille"] != "TOTAL"]
+    present_sizes = size_detail.loc[size_detail["Nombre d'entreprises"].gt(0)]
+    if source_totals["va"] < 0:
+        ws["A54"] = f"La valeur ajoutée agrégée est négative et s'élève à {mont(source_totals['va'])} FCFA."
+        if not present_sizes.empty:
+            contributions = [
+                f"les {SIZE_CODE_TO_LABEL[row['Taille']]} affichent {mont(row['VA HT'])} FCFA"
+                for _, row in present_sizes.iterrows()
+            ]
+            append_text(ws, "A54", f" Par taille, {', '.join(contributions)}.")
+    elif source_totals["va"] == 0 or present_sizes.empty:
+        ws["A54"] = f"La valeur ajoutée agrégée s'élève à {mont(source_totals['va'])} FCFA."
+    else:
+        top_size = present_sizes.sort_values(by="VA HT", ascending=False, kind="stable").iloc[0]
+        ws["A54"] = (
+            f"La valeur ajoutée de {mont(source_totals['va'])} FCFA est réalisée à {safe_pct(top_size['VA HT'], source_totals['va'], 1)}% "
+            f"par les {SIZE_CODE_TO_LABEL[top_size['Taille']]}."
+        )
+    pme_rows = present_sizes.loc[present_sizes["Taille"] == "PME"]
+    if not pme_rows.empty:
+        pme_ca = pme_rows.iloc[0]["CA HT"]
+        append_text(ws, "A54", f" Les PME contribuent à {safe_pct(pme_ca, size_detail['CA HT'].sum(), 1)}% du chiffre d'affaires.")
 
 
 def populate_classement_va(ws, entd, label, exercice):
@@ -516,6 +575,7 @@ def populate_classement_va(ws, entd, label, exercice):
     va_rows = [[row.NOM_ENT, row.SIGLE_ENT, row.COD_SECT_ACTI, row.Ville, row.Valeur_Ajoutee] for row in entd_va.itertuples(index=False)]
     clear_range(ws, 6, max(ws.max_row, 5 + len(va_rows)), "A", "E")
     write_rows_to_columns(ws, 6, ["A", "B", "C", "D", "E"], va_rows)
+    ws.print_area = f"A1:E{5 + len(va_rows)}"
     top_limit = min(10, len(entd_va))
     abidjan_count = int((entd_va.head(top_limit)["Ville"] == "ABIDJAN").sum())
     ws["A1"] = (
@@ -536,6 +596,7 @@ def populate_classement_ca(ws, entd):
     ca_rows = [[index, row.NOM_ENT, row.SIGLE_ENT, row.COD_SECT_ACTI, row.Ville, row.Chiffre_Affaire] for index, row in enumerate(entd_ca.itertuples(index=False), start=1)]
     clear_range(ws, 14, max(ws.max_row, 13 + len(ca_rows)), "A", "F")
     write_rows_to_columns(ws, 14, ["A", "B", "C", "D", "E", "F"], ca_rows)
+    ws.print_area = f"A1:F{13 + len(ca_rows)}"
     ca_series = entd_ca["Chiffre_Affaire"].fillna(0)
     ws["C3"] = part_marche_top(ca_series, 3)
     ws["C5"] = part_marche_top(ca_series, 5)
@@ -597,6 +658,7 @@ def produire_images_economiques(
     template_path: str,
     niveau: str,
     codes_selectionnes: list[str] | None = None,
+    work_dir: Path | None = None,
 ) -> Path:
     niveau = niveau.lower().strip()
     if niveau not in {"division", "groupe", "activite"}:
@@ -615,51 +677,58 @@ def produire_images_economiques(
     if not codes:
         raise ValueError("Aucune unité disponible pour la production des images économiques.")
 
-    work_dir = Path(tempfile.mkdtemp(prefix="image_eco_"))
+    owns_work_dir = work_dir is None
+    work_dir = Path(tempfile.mkdtemp(prefix="image_eco_")) if owns_work_dir else Path(work_dir)
     output_dir = work_dir / "sorties"
-    output_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        output_dir.mkdir(parents=True, exist_ok=True)
+        outputs: list[Path] = []
+        for index, code in enumerate(codes, start=1):
+            if code not in groups:
+                print(f"{unit_prefix(niveau)} {code}: aucune entreprise dans la base, image ignorée.")
+                continue
+            entd = groups[code]
+            print(f"Production image économique {unit_prefix(niveau)} {code} en cours...")
+            with ExitStack() as resources:
+                source_path = work_dir / f"source_centrale_{niveau}_{code}.xlsx"
+                resources.callback(lambda: source_path.unlink(missing_ok=True))
+                source_path = generate_centrale_source(database_path, niveau, code, work_dir)
+                source_wb = load_workbook(source_path, data_only=True, keep_links=False, read_only=True)
+                resources.callback(source_wb.close)
+                source_sheet_name = f"{unit_prefix(niveau)} {code}"
+                if source_sheet_name not in source_wb.sheetnames:
+                    raise KeyError(f"La feuille source '{source_sheet_name}' est absente du classeur temporaire.")
+                source_ws = source_wb[source_sheet_name]
 
-    outputs: list[Path] = []
-    for index, code in enumerate(codes, start=1):
-        if code not in groups:
-            print(f"{unit_prefix(niveau)} {code}: aucune entreprise dans la base, image ignorée.")
-            continue
-        entd = groups[code]
-        print(f"Production image économique {unit_prefix(niveau)} {code} en cours...")
-        source_path = generate_centrale_source(database_path, niveau, code, work_dir)
-        source_wb = load_workbook(source_path, data_only=True, keep_links=False, read_only=True)
-        source_sheet_name = f"{unit_prefix(niveau)} {code}"
-        if source_sheet_name not in source_wb.sheetnames:
-            source_wb.close()
-            raise KeyError(f"La feuille source '{source_sheet_name}' est absente du classeur temporaire.")
-        source_ws = source_wb[source_sheet_name]
+                target_path = output_path_for(output_dir, niveau, code, exercice, len(entd))
+                target_wb = load_target_workbook(template, target_path)
+                resources.callback(target_wb.close)
+                analyse_ws = require_sheet(target_wb, "Analyse")
+                effectif_ws = require_sheet(target_wb, "EffectifSalaire")
+                bilan_ws = require_sheet(target_wb, "BilanTFT")
+                ratio_ws = require_sheet(target_wb, "Ratio (2)")
+                classement_va_ws = require_sheet(target_wb, "ClassementVA")
+                classement_ca_ws = require_sheet(target_wb, "ClassementCA")
 
-        target_path = output_path_for(output_dir, niveau, code, exercice, len(entd))
-        target_wb = load_target_workbook(template, target_path)
-        analyse_ws = require_sheet(target_wb, "Analyse")
-        effectif_ws = require_sheet(target_wb, "EffectifSalaire")
-        bilan_ws = require_sheet(target_wb, "BilanTFT")
-        ratio_ws = require_sheet(target_wb, "Ratio (2)")
-        classement_va_ws = require_sheet(target_wb, "ClassementVA")
-        classement_ca_ws = require_sheet(target_wb, "ClassementCA")
+                label = labels.get(code, code)
+                legal_table = build_legal_table(entd)
+                geo_table = build_geo_table(entd, city_order)
+                size_table = build_size_table(entd)
+                source_totals = populate_bilan_sheet(bilan_ws, source_ws, label, exercice)
+                source_totals["effectif"] = populate_effectif_sheet(effectif_ws, source_ws, label, exercice)
+                populate_ratio_sheet(ratio_ws, source_ws, label, exercice)
+                populate_analyse_sheet(analyse_ws, label, legal_table, geo_table, size_table, source_totals, exercice)
+                populate_classement_va(classement_va_ws, entd, label, exercice)
+                populate_classement_ca(classement_ca_ws, entd)
 
-        label = labels.get(code, code)
-        legal_table = build_legal_table(entd)
-        geo_table = build_geo_table(entd, city_order)
-        size_table = build_size_table(entd)
-        source_totals = populate_bilan_sheet(bilan_ws, source_ws, label, exercice)
-        source_totals["effectif"] = populate_effectif_sheet(effectif_ws, source_ws, label, exercice)
-        populate_ratio_sheet(ratio_ws, source_ws, label, exercice)
-        populate_analyse_sheet(analyse_ws, label, legal_table, geo_table, size_table, source_totals, exercice)
-        populate_classement_va(classement_va_ws, entd, label, exercice)
-        populate_classement_ca(classement_ca_ws, entd)
+                save_workbook_atomic(target_wb, target_path)
+                outputs.append(target_path)
+            print(f"Image économique {unit_prefix(niveau)} {code} terminée ({index}/{len(codes)})")
 
-        save_workbook_atomic(target_wb, target_path)
-        target_wb.close()
-        source_wb.close()
-        outputs.append(target_path)
-        print(f"Image économique {unit_prefix(niveau)} {code} terminée ({index}/{len(codes)})")
-
-    if not outputs:
-        raise ValueError("Aucune image économique n'a été produite.")
-    return package_outputs(outputs, output_dir, niveau, exercice)
+        if not outputs:
+            raise ValueError("Aucune image économique n'a été produite.")
+        return package_outputs(outputs, output_dir, niveau, exercice)
+    except BaseException:
+        if owns_work_dir:
+            shutil.rmtree(work_dir, ignore_errors=True)
+        raise

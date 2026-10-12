@@ -18,6 +18,8 @@ from typing import Iterable
 
 import duckdb
 
+from population_entreprises import preparer_population
+
 
 _SESSION_STATE = threading.local()
 
@@ -31,7 +33,13 @@ class DuckDBQuerySession:
     def get_connection(self, database_path: str):
         key = str(Path(database_path).resolve())
         if key not in self.connections:
-            self.connections[key] = duckdb.connect(database_path, read_only=True)
+            connection = duckdb.connect(database_path, read_only=True)
+            try:
+                preparer_population(connection)
+            except Exception:
+                connection.close()
+                raise
+            self.connections[key] = connection
         return self.connections[key]
 
     def close(self):
@@ -85,7 +93,15 @@ def connexion_sql(database_path: str, user: str = "", password: str = "", bd_nam
     """Retourne une connexion DuckDB et un curseur compatible."""
     try:
         connex = duckdb.connect(database_path, read_only=True)
-        return connex, connex.cursor()
+        curseur = connex.cursor()
+        try:
+            preparer_population(connex)
+            preparer_population(curseur)
+        except Exception:
+            curseur.close()
+            connex.close()
+            raise
+        return connex, curseur
     except Exception as err:
         print(err)
         raise

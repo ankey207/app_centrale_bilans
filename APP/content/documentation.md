@@ -39,10 +39,11 @@
             <h3>4. Creation ou actualisation de la base</h3>
             <p>
                 Depuis la racine du projet, lancer la migration avec :
-                <code>python preparer_base_duckdb\migrate_to_duckdb.py --replace</code>. L'option
-                <code>--replace</code> supprime et recharge les donnees des tables
-                configurees. Sans cette option, le comportement depend des parametres
-                du script et des tables deja presentes. Le fichier de sortie par defaut
+                <code>python preparer_base_duckdb\migrate_to_duckdb.py</code>. La base est
+                toujours recreee entierement : la nouvelle base est construite a cote de
+                l'ancienne, qui n'est remplacee qu'une fois la migration terminee sans
+                erreur. L'option <code>--replace</code> reste acceptee mais n'est plus
+                necessaire. Le fichier de sortie par defaut
                 est defini dans <code>DEFAULT_DATABASE</code>. Pour pointer vers une
                 autre base, utiliser l'argument <code>--database</code> si necessaire.
             </p>

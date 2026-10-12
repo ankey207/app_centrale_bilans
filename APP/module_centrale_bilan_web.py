@@ -46,6 +46,10 @@ import numpy as np
 import os
 import gc
 from pathlib import Path
+from population_entreprises import (
+    CODE_ACTIVITE_NON_RENSEIGNEE,
+    preparer_population,
+)
 from excel_openpyxl import (
     DeleteShiftDirection,
     OpenPyXLBook,
@@ -59,12 +63,27 @@ class xlwings:
     Book = OpenPyXLBook
 
 
+class ProductionIncomplete:
+    """Production enregistree, mais certains blocs ont echoue.
+
+    erreurs : {libelle du bloc: message d'erreur}, dans l'ordre de production.
+    """
+
+    def __init__(self, erreurs:dict):
+        self.erreurs=dict(erreurs)
+        self.blocs_en_echec=list(self.erreurs)
+
+    def __bool__(self):
+        return True # le fichier a bien ete produit
+
+
 APP_DIR = Path(__file__).resolve().parent
 
 
 def secteurs_depuis_duckdb(serveur_name:str,bd_name:str,avec_libelle:bool=False):
     database_path=serveur_name or bd_name
     with duckdb.connect(database_path, read_only=True) as conn:
+        preparer_population(conn)
         rows=conn.execute(
             """
             SELECT COD_SECT_ACTI, LIB_SECT_ACTI
@@ -73,6 +92,13 @@ def secteurs_depuis_duckdb(serveur_name:str,bd_name:str,avec_libelle:bool=False)
             ORDER BY COD_SECT_ACTI
             """
         ).fetchall()
+        non_renseignee_presente=conn.execute(
+            "SELECT EXISTS(SELECT 1 FROM entreprise WHERE COD_SECT_ACTI=?)",
+            [CODE_ACTIVITE_NON_RENSEIGNEE],
+        ).fetchone()[0]
+    # La rubrique NR appartient aux syntheses, pas aux unites de maquette.
+    rows=[row for row in rows if row[0]!=CODE_ACTIVITE_NON_RENSEIGNEE
+          or (avec_libelle and non_renseignee_presente)]
     if avec_libelle:
         return [f"{str(code).strip()}:{'' if libelle is None else str(libelle).strip()}" for code, libelle in rows]
     return [str(code).strip() for code, _ in rows]
@@ -85,6 +111,7 @@ def mapping_unites_activites_depuis_duckdb(serveur_name:str,bd_name:str,niveau:s
     else:
         code_column="sdiv.COD_DIV_ACTI"
     with duckdb.connect(database_path, read_only=True) as conn:
+        preparer_population(conn)
         rows=conn.execute(
             f"""
             SELECT DISTINCT {code_column} AS code_unite, sec.COD_SECT_ACTI
@@ -342,92 +369,41 @@ On défini les fonctions pour générer tout simultanéement
 '''
 def centrale_synthese_analyse(serveur_name:str,user:str,password:str,bd_name:str,name_file:str):
     " Produire les tableaux de synthèse et analyse de la centrale de bilans "
-    
-    c1=0
-    c2=0
-    c3=0
-    c4=0
-    c5=0
-    c6=0
-    c7=0
-    c8=0
-    c9=0
-    c10=0
+
+    # (message de suivi, libellé du bloc, fonction de production)
+    blocs=[
+        ("Production du classement des entreprsies (selon la VA) en cours...","Classement selon la VA",classement_VA),
+        ("Production du tableau effectif et masse salariale en cours...","Effectifs et masse salariale",effectif_salaire),
+        ("Production du Bilan en cours...","Bilan",bilan),
+        ("Production du tableau de Résultat en cours...","Compte de résultat",resultat),
+        ("Production du Tableau de Flux de Trésorerie (TFT) en cours...","TFT",tft),
+        ("Production du tableau répartition de la valeur ajoutée et Stockage Produit en cours...","Répartition de la VA et CA/stockage",repartition_va_CaStockageProduit),
+        ("Production de la Structure du Bilan en cours...","Structure du bilan",StructureBilan),
+        ("Production des contrôles financiers (Afrique,Europe,Asie,Amérique) en cours...","Contrôles financiers",ControleFinancier),
+        ("Production du Tableau des effectifs et salaires selon l'origine du personnel en cours...","Effectifs et salaires par origine",effectif_salaire_par_origine),
+        ("Production de la répartition des entreprises selon les effectifs en cours...","Répartition selon les effectifs",RepartitionEffectif),
+        ("Production de la répartition du Chiffre d'Affaire et du Résultat Net en cours...","Répartition CA / résultat net",Chiffre_affaire_resultat_net_repartition),
+    ]
 
     # Création des tableaux 
     try:
         fichier_synthese=ouvrir_fichier_excel(name_file)
-        try:
-            print("Production du classement des entreprsies (selon la VA) en cours...")
-            classement_VA(serveur_name,user,password,bd_name,fichier_synthese)
-        except Exception as err:
-            print(err)
-            c1=1
-        try:
-            print("Production du tableau effectif et masse salariale en cours...")
-            effectif_salaire(serveur_name,user,password,bd_name,fichier_synthese)
-        except Exception as err:
-            print(err)
-            c2=1
-        try:
-            print("Production du Bilan en cours...")
-            bilan(serveur_name,user,password,bd_name,fichier_synthese)
-        except Exception as err:
-            print(err)
-            c3=1
-        try:
-            print("Production du tableau de Résultat en cours...")
-            resultat(serveur_name,user,password,bd_name,fichier_synthese)
-        except Exception as err:
-            print(err)
-            c4=1
-        try:
-            print("Production du Tableau de Flux de Trésorerie (TFT) en cours...")
-            tft(serveur_name,user,password,bd_name,fichier_synthese)
-        except Exception as err:
-            print(err)
-            c5=1
-        try:
-            print("Production du tableau répartition de la valeur ajoutée et Stockage Produit en cours...")
-            repartition_va_CaStockageProduit(serveur_name,user,password,bd_name,fichier_synthese)
-        except Exception as err:
-            print(err)
-            c6=1
-        try:
-            print("Production de la Structure du Bilan en cours...")
-            StructureBilan(serveur_name,user,password,bd_name,fichier_synthese)
-        except Exception as err:
-            print(err)
-            c7=1
-        try:
-            print("Production des contrôles financiers (Afrique,Europe,Asie,Amérique) en cours...")
-            ControleFinancier(serveur_name,user,password,bd_name,fichier_synthese)
-        except Exception as err:
-            print(err)
-            c8=1
-        try:
-            print("Production du Tableau des effectifs et salaires selon l'origine du personnel en cours...")
-            effectif_salaire_par_origine(serveur_name,user,password,bd_name,fichier_synthese)
-        except Exception as err:
-            print(err)
-            c9=1
-        try:
-            print("Production de la répartition des entreprises selon les effectifs en cours...")
-            RepartitionEffectif(serveur_name,user,password,bd_name,fichier_synthese)
-        except Exception as err:
-            print(err)
-            c10=1
-        try:
-            print("Production de la répartition du Chiffre d'Affaire et du Résultat Net en cours...")
-            Chiffre_affaire_resultat_net_repartition(serveur_name,user,password,bd_name,fichier_synthese)
-        except Exception as err:
-            print(err)
-            c11=1
-        if c1==c2==c3==c4==c5==c6==c7==c8==c9==c10==1:
+        erreurs={} # libellé du bloc -> message d'erreur
+        for message,libelle,production in blocs:
+            try:
+                print(message)
+                production(serveur_name,user,password,bd_name,fichier_synthese)
+            except Exception as err:
+                print(err)
+                erreurs[libelle]=str(err)
+        if len(erreurs)==len(blocs):
             print('Pas de donnés suffissantes pour produire les tableaux !')
             return False
         
         save_fichier(fichier_synthese,name_file) # fin des ajouts et sauvegarde du fichier 
+        if erreurs:
+            print(f"Production incomplete, bloc(s) en echec : {', '.join(erreurs)}")
+            return ProductionIncomplete(erreurs) # le fichier est produit mais incomplet
         return True
     except Exception as err:
         print(err)
@@ -724,7 +700,7 @@ def centrale_division(
                     tft_division=tft_division[0]
                     # Création du Resultat de la Division
 
-                    id_ligne=[140,142,143,144,145,146,148,149,150,151,152,153,154,155,157,158,159,160,161,163,164,165,166,167,168,169] # Les lignes qui doivent contenir les données (tft) selon le format du tableau de 2018
+                    id_ligne=[140,142,143,144,145,146,147,148,150,151,152,153,154,155,157,158,159,160,161,163,164,165,166,167,168,169] # V en 147, ZB en 148 ; 149 est le titre des investissements.
                     for j in range(len(tft_division)):
                         insert_in_excel(fichier_division,tft_division[j],prefixe_feuille+" "+f"{code_division}",id_ligne[j],"I")
 
@@ -939,7 +915,7 @@ def centrale_division(
                         tft_division=tft_division[0]
                         # Création du Resultat de la Division
 
-                        id_ligne=[140,142,143,144,145,146,148,149,150,151,152,153,154,155,157,158,159,160,161,163,164,165,166,167,168,169] # Les lignes qui doivent contenir les données (tft) selon le format du tableau de 2018
+                        id_ligne=[140,142,143,144,145,146,147,148,150,151,152,153,154,155,157,158,159,160,161,163,164,165,166,167,168,169] # V en 147, ZB en 148 ; 149 est le titre des investissements.
                         for j in range(len(tft_division)):
                             insert_in_excel(fichier_division,tft_division[j],prefixe_feuille+" "+f"{code_division}",id_ligne[j],"I")
 
@@ -1858,12 +1834,12 @@ def ControleFinancier(serveur_name:str,user:str,password:str,bd_name:str,fichier
         # ISRAEL (54)
     capitaux_israel=[get_value(v,"54") for v in dict_data.values()]
     part_capitaux_israel=[calcul(get_value(v,"54"),tot_cap_action) for v in dict_data.values()]
-        # INDE-SINGAPOUR (55)
-    capitaux_inde=[get_value(v,"55") for v in dict_data.values()]
-    part_capitaux_inde=[calcul(get_value(v,"55"),tot_cap_action) for v in dict_data.values()]
-        # AUTRES PAYS ASIATIQUES (59+Inde(52))
-    capitaux_autre_asie=[get_value(v,"59")+get_value(v,"52") for v in dict_data.values()]
-    part_capitaux_autre_asie=[calcul(get_value(v,"59")+get_value(v,"52"),tot_cap_action) for v in dict_data.values()]
+        # INDE-SINGAPOUR (Singapour (55)+Inde(52))
+    capitaux_inde=[get_value(v,"55")+get_value(v,"52") for v in dict_data.values()]
+    part_capitaux_inde=[calcul(get_value(v,"55")+get_value(v,"52"),tot_cap_action) for v in dict_data.values()]
+        # AUTRES PAYS ASIATIQUES (59)
+    capitaux_autre_asie=[get_value(v,"59") for v in dict_data.values()]
+    part_capitaux_autre_asie=[calcul(get_value(v,"59"),tot_cap_action) for v in dict_data.values()]
 
 
     data1=pd.DataFrame({"c0":secteur,"c1":capital_par_sect,"c2":part_capital_sect,"c3":capitaux_CI,"c4":part_capitaux_CI,
@@ -2059,8 +2035,7 @@ def RepartitionEffectif(serveur_name:str,user:str,password:str,bd_name:str,fichi
                     variable.append(data_moy)
                     nombre.append(nombre_ent)
             else:
-                f=lambda x:0 if x==0 else 1
-                borne_inf=liste_borne[i-1]+f(i-1)
+                borne_inf=liste_borne[i-1]
                 borne_sup=liste_borne[i]
                 
                 for v in dict_data.values(): # parcours les données obtenues pour chaque secteur d'activité
@@ -2129,34 +2104,23 @@ def Chiffre_affaire_resultat_net_repartition(serveur_name:str,user:str,password:
     Cette fonction produit les tableaux : RepartitionCa et RepartitionResultat de la centrale de bilans (synthèse et analyse)
     '''
 
-    scripts=["code_repartition_CA_ResuNet1.sql","code_repartition_CA_ResuNet2.sql","code_repartition_CA_ResuNet3.sql"]
-
-    '''
-    1- Le premier script permet d'obtenir le chiffre d'affaire et le resultat net de chaque entreprise avec leur secteur d'activité;
-    2- Le 2 ième permet de savoir la répartion des resultats du premier script selon le secteur d'activité;
-    3- Le 3 ième permet de savoir la répartion des resultats du premier script selon qu'il s'agit du chiffre d'affaire ou du resultat net.
-    '''
+    scripts=["code_repartition_CA_ResuNet1.sql"]
     # Lancement des scripts
     les_secteurs_consideres=secteurs_depuis_duckdb(serveur_name,bd_name,avec_libelle=True)
 
     liste_resultats=Acces_sql.lancement_scripts_sql(serveur_name,user,password,bd_name,scripts)
 
-    # Création des variables sous format liste 
-    secteurs=[ligne[0] for ligne in liste_resultats[1]]
-    nombre_data_sect=[ligne[1] for ligne in liste_resultats[1]]
-    nombre_data_id=[ligne[2] for ligne in liste_resultats[2]]
-    valeurs=[ligne[3] for ligne in liste_resultats[0]]
-
-    dict_data={} # création d'un dictionnaire de la forme {"secteur_acti":{"RN":resultats_net_des_entreprises(format liste),"CA":chiffres_affaires_des_entreprises(format liste)}}
-    j=0
-    position=0
-    for i in range(len(secteurs)):
-        id_debut=position
-        id_fin=position+nombre_data_sect[i]
-        position=id_fin
-        valeurs_sect=valeurs[id_debut:id_fin]
-        dict_data[secteurs[i]]={k:v for (k,v) in zip(["RN","CA"],[valeurs_sect[:nombre_data_id[j]],valeurs_sect[nombre_data_id[j]:]])} # CA: chiffre affaire et RN: resultat net 
-        j+=2
+    # Le type explicite de chaque ligne évite de confondre CA et RN quand
+    # l'un des deux est absent pour une entreprise ou une activité.
+    dict_data={}
+    for indicateur, secteur, entreprise, montant in liste_resultats[0]:
+        cle={"resu_net_id": "RN", "XB+KA+KB": "CA"}.get(indicateur)
+        if cle is None:
+            continue
+        valeurs_secteur=dict_data.setdefault(secteur, {"RN": [], "CA": []})
+        if montant is not None:
+            valeurs_secteur[cle].append(montant)
+    secteurs=list(dict_data)
     
     def creation_tableau(cle:str,liste_borne:list,feuille:str,colonnes:list,id_ligne:int): # cle="RN" ou "CA"  et colonnes : les colonnes de la feuille excel qui doivent contenir les resultats 
         
@@ -2242,7 +2206,7 @@ def Chiffre_affaire_resultat_net_repartition(serveur_name:str,user:str,password:
                         variable.append(data_moy)
                         nombre.append(nombre_ent)
 
-                if i==len(liste_borne):
+                elif i==len(liste_borne):
                     borne_inf=liste_borne[i-1]
                     
                     for v in dict_data.values(): # parcours les données obtenues pour chaque secteur d'activité
@@ -2443,8 +2407,8 @@ def effectif_salaire_secteur(serveur_name:str,user:str,password:str,bd_name:str,
     F_hors_uemoa_ext=[ligne[6] for ligne in liste_resultats[2]]
     M_hors_uemoa_ext=[ligne[7] for ligne in liste_resultats[2]]
     total_eff_ext=[ligne[8] for ligne in liste_resultats[2]]
-    fact_M=[ligne[9] for ligne in liste_resultats[2]]
-    fact_F=[ligne[10] for ligne in liste_resultats[2]]
+    fact_M=[ligne[10] for ligne in liste_resultats[2]]
+    fact_F=[ligne[9] for ligne in liste_resultats[2]]
 
     ##
     variables=[M_nat_ext,F_nat_ext,M_uemoa_ext,F_uemoa_ext,M_hors_uemoa_ext,F_hors_uemoa_ext,total_eff_ext,fact_M,fact_F]
@@ -2733,7 +2697,7 @@ def tft_secteur(serveur_name:str,user:str,password:str,bd_name:str,fichier:xlwin
     
 
 
-    id=[140,142,143,144,145,146,148,149,150,151,152,153,154,155,157,158,159,160,161,163,164,165,166,167,168,169] # Les lignes qui doivent contenir les données (tft) selon le format du tableau de 2018
+    id=[140,142,143,144,145,146,147,148,150,151,152,153,154,155,157,158,159,160,161,163,164,165,166,167,168,169] # V en 147, ZB en 148 ; 149 est le titre des investissements.
     tft_des_secteurs=[creation_tableau(fichier,valeurs,"ACTIVITE"+" "+f"{code_secteur}","I",id,code_secteur) for code_secteur in liste_code_secteur]
 
     if si_pour_division:
@@ -2753,6 +2717,14 @@ def tft_secteur(serveur_name:str,user:str,password:str,bd_name:str,fichier:xlwin
 
 
 
+def adapter_libelles_ratios(fichier:xlwings.Book,feuille:str):
+    """Precisations des conventions retenues dans les classeurs produits."""
+    insert_in_excel(fichier,"Immobilisations nettes",feuille,197,"A")
+    insert_in_excel(fichier,"(CAF / immobilisations nettes",feuille,196,"C")
+    insert_in_excel(fichier,"en %)",feuille,197,"C")
+    insert_in_excel(fichier,"(en million CFA, NORMAL)",feuille,252,"C")
+
+
 def ratio(serveur_name:str,user:str,password:str,bd_name:str,code:str,fichier:xlwings.Book,si_pour_division=False,division_passant_par_secteur=False,cas_du_critere_controle_entreprise:list=None):
     '''
     Cette fonction permet de produire le tableau des ratios d'un secteur d'activité ou d'une division 
@@ -2765,7 +2737,7 @@ def ratio(serveur_name:str,user:str,password:str,bd_name:str,code:str,fichier:xl
     if si_pour_division:
         code_division=code
         scripts1=["ratio_actif_division.sql","ratio_amortissement_division.sql","ratio_conso_inter_division.sql","ratio_frais_division.sql","ratio_passif_division.sql","ratio_provision_division.sql"
-,"ratio_resultat_division.sql","ratio_YA_division.sql","ratio_YO_division.sql","ratio_YH_division.sql"]
+,"ratio_resultat_division.sql","ratio_YA_division.sql","ratio_YO_division.sql","ratio_YH_division.sql","ratio_tft_division.sql"]
         code_variable=[]
         montant_net=[]
         entreprises=[]
@@ -2789,7 +2761,7 @@ def ratio(serveur_name:str,user:str,password:str,bd_name:str,code:str,fichier:xl
     else:
         code_secteur=code
         scripts=["ratio_actif_secteur.sql","ratio_amortissement_secteur.sql","ratio_conso_inter_secteur.sql","ratio_frais_secteur.sql","ratio_passif_secteur.sql","ratio_provision_secteur.sql"
-,"ratio_resultat_secteur.sql","ratio_YA_secteur.sql","ratio_YO_secteur.sql","ratio_YH_secteur.sql"]
+,"ratio_resultat_secteur.sql","ratio_YA_secteur.sql","ratio_YO_secteur.sql","ratio_YH_secteur.sql","ratio_tft_secteur.sql"]
         code_variable=[]
         montant_net=[]
         entreprises=[]
@@ -2825,16 +2797,17 @@ def ratio(serveur_name:str,user:str,password:str,bd_name:str,code:str,fichier:xl
         '''for v in dict_data.values permet d'obtenir pour chaque entreprise le dictionnaire qui contient les informations sur les variables 
         '''
     def coeff_indep_fin():# Cette fonction calcul le coefficient d'indépendance financière pour chaque entreprise du secteur. Ces coefficients sont sauvegardés dans une liste
+        # SMT : HA + HB sont les capitaux propres ; HC est l'emprunt.
         if cas_du_critere_controle_entreprise:
-            liste=[calcul(get_value(v,"CP")+get_value(v,"HA"),get_value(v,"DF")+get_value(v,"HA")+get_value(v,"HC")) for k,v in dict_data.items() if k in cas_du_critere_controle_entreprise] # idem
+            liste=[calcul(get_value(v,"CP")+get_value(v,"HA")+get_value(v,"HB"),get_value(v,"DF")+get_value(v,"HA")+get_value(v,"HB")+get_value(v,"HC")) for k,v in dict_data.items() if k in cas_du_critere_controle_entreprise] # idem
         else:
-            liste=[calcul(get_value(v,"CP")+get_value(v,"HA"),get_value(v,"DF")+get_value(v,"HA")+get_value(v,"HC")) for k,v in dict_data.items()]
+            liste=[calcul(get_value(v,"CP")+get_value(v,"HA")+get_value(v,"HB"),get_value(v,"DF")+get_value(v,"HA")+get_value(v,"HB")+get_value(v,"HC")) for k,v in dict_data.items()]
         return [valeur for valeur in liste if isinstance(valeur,str)==False] 
         '''for v in dict_data.values permet d'obtenir pour chaque entreprise le dictionnaire qui contient les informations sur les variables 
         '''
 
     def coeff_endet_gen():# Cette fonction calcul le coefficient d'endettement générale pour chaque entreprise du secteur. Ces coefficients sont sauvegardés dans une liste
-        liste=[calcul(get_value(v,"DD")+get_value(v,"DP")+get_value(v,"HD"),get_value(v,"DZ")+get_value(v,"HZ")) for k,v in dict_data.items()]
+        liste=[calcul(get_value(v,"DD")+get_value(v,"DP")+get_value(v,"HC")+get_value(v,"HD"),get_value(v,"DZ")+get_value(v,"HZ")) for k,v in dict_data.items() if not cas_du_critere_controle_entreprise or k in cas_du_critere_controle_entreprise]
         return [valeur for valeur in liste if isinstance(valeur,str)==False]   
         '''for v in dict_data.values permet d'obtenir pour chaque entreprise le dictionnaire qui contient les informations sur les variables 
         '''
@@ -2848,18 +2821,21 @@ def ratio(serveur_name:str,user:str,password:str,bd_name:str,code:str,fichier:xl
         '''for v in dict_data.values permet d'obtenir pour chaque entreprise le dictionnaire qui contient les informations sur les variables 
         '''
     def coeff_liqui():# Cette fonction calcul le coefficient de liquidité pour chaque entreprise du secteur. Ces coefficients sont sauvegardés dans une liste
+        # Maquette : fonds de roulement (ressources stables - actifs immobilisés) / valeurs de roulement (actif circulant hors trésorerie).
+        # Mêmes définitions que la Structure du bilan ; les lignes G et H sont celles du système SMT.
         if cas_du_critere_controle_entreprise:
-            liste=[calcul(get_value(v,"BK")-get_value(v,"DP")+get_value(v,"HA")+get_value(v,"HC")-get_value(v,"GA"),get_value(v,"BK")+get_value(v,"DP")+get_value(v,"GB")+get_value(v,"GC")+get_value(v,"HD")) for k,v in dict_data.items() if k in cas_du_critere_controle_entreprise]
+            liste=[calcul(get_value(v,"DF")-get_value(v,"AZ")+get_value(v,"HA")+get_value(v,"HB")+get_value(v,"HC")-get_value(v,"GA"),get_value(v,"BK")+get_value(v,"GB")+get_value(v,"GC")) for k,v in dict_data.items() if k in cas_du_critere_controle_entreprise]
         else:
-            liste=[calcul(get_value(v,"BK")-get_value(v,"DP")+get_value(v,"HA")+get_value(v,"HC")-get_value(v,"GA"),get_value(v,"BK")+get_value(v,"DP")+get_value(v,"GB")+get_value(v,"GC")+get_value(v,"HD")) for k,v in dict_data.items()]  
+            liste=[calcul(get_value(v,"DF")-get_value(v,"AZ")+get_value(v,"HA")+get_value(v,"HB")+get_value(v,"HC")-get_value(v,"GA"),get_value(v,"BK")+get_value(v,"GB")+get_value(v,"GC")) for k,v in dict_data.items()]
         return [valeur for valeur in liste if isinstance(valeur,str)==False] 
         '''for v in dict_data.values permet d'obtenir pour chaque entreprise le dictionnaire qui contient les informations sur les variables 
         '''
-    def coeff_auto_invest():# Cette fonction calcul le coefficient d'autofinancement des investissements pour chaque entreprise du secteur. Ces coefficients sont sauvegardés dans une liste
-        if cas_du_critere_controle_entreprise:
-            liste=[calcul(get_value(v,"FA")+get_value(v,"KX")-(get_value(v,"JA")+get_value(v,"JB")+get_value(v,"JD")+get_value(v,"JF")+get_value(v,"JC")),get_value(v,"AZ")+get_value(v,"GA")) for k,v in dict_data.items() if k in cas_du_critere_controle_entreprise]
-        else:
-            liste=[calcul(get_value(v,"FA")+get_value(v,"KX")-(get_value(v,"JA")+get_value(v,"JB")+get_value(v,"JD")+get_value(v,"JF")+get_value(v,"JC")),get_value(v,"AZ")+get_value(v,"GA")) for k,v in dict_data.items()] 
+    def coeff_auto_invest():
+        # Convention historique retenue : CAF / immobilisations nettes.
+        # Un TFT absent (notamment SMT) ne fournit pas une CAF egale a zero.
+        liste=[calcul(get_value(v,"FA"),get_value(v,"AZ")+get_value(v,"GA")) for k,v in dict_data.items()
+               if "FA" in v and v["FA"] is not None
+               and (not cas_du_critere_controle_entreprise or k in cas_du_critere_controle_entreprise)]
         return [valeur for valeur in liste if isinstance(valeur,str)==False] 
         '''for v in dict_data.values permet d'obtenir pour chaque entreprise le dictionnaire qui contient les informations sur les variables 
         '''
@@ -2937,9 +2913,9 @@ def ratio(serveur_name:str,user:str,password:str,bd_name:str,code:str,fichier:xl
         '''
     def dur_credit_client():# Cette fonction calcul Durée moy crédit client à clôture de l’exercice en jours (clientx360/chiffre TTC (chiffres d’affaires HT *1,18) pour chaque entreprise du secteur. Ces coefficients sont sauvegardés dans une liste
         if cas_du_critere_controle_entreprise:
-            liste=[calcul(get_value(v,"BI")+get_value(v,"GC"),(get_value(v,"XB")+get_value(v,"KA")+get_value(v,"KB"))*1.18) for k,v in dict_data.items() if k in cas_du_critere_controle_entreprise] 
+            liste=[calcul((get_value(v,"BI")+get_value(v,"GC"))*360,(get_value(v,"XB")+get_value(v,"KA")+get_value(v,"KB"))*1.18) for k,v in dict_data.items() if k in cas_du_critere_controle_entreprise]
         else:
-            liste=[calcul(get_value(v,"BI")+get_value(v,"GC"),(get_value(v,"XB")+get_value(v,"KA")+get_value(v,"KB"))*1.18) for k,v in dict_data.items()]  
+            liste=[calcul((get_value(v,"BI")+get_value(v,"GC"))*360,(get_value(v,"XB")+get_value(v,"KA")+get_value(v,"KB"))*1.18) for k,v in dict_data.items()]
         return [valeur/100 for valeur in liste if isinstance(valeur,str)==False] 
         '''for v in dict_data.values permet d'obtenir pour chaque entreprise le dictionnaire qui contient les informations sur les variables 
         '''
@@ -2952,10 +2928,11 @@ def ratio(serveur_name:str,user:str,password:str,bd_name:str,code:str,fichier:xl
         '''for v in dict_data.values permet d'obtenir pour chaque entreprise le dictionnaire qui contient les informations sur les variables 
         '''
     def rent_capital():# Cette fonction calcul Rentabilité en capital (Résultat net/(capital-dotation)) pour chaque entreprise du secteur. Ces coefficients sont sauvegardés dans une liste
+        # « Capital-dotation » désigne le capital CA + HA, sans déduction de charges.
         if cas_du_critere_controle_entreprise:
-            liste=[calcul(get_value(v,"XI")+get_value(v,"VA")+get_value(v,"VB")-get_value(v,"VC")-get_value(v,"JG")+(get_value(v,"KX")-(get_value(v,"JA")+get_value(v,"JB")+get_value(v,"JD")+get_value(v,"JF")+get_value(v,"JC")+get_value(v,"JE"))),get_value(v,"CA")-(get_value(v,"RN")+get_value(v,"RL"))+get_value(v,"HA")-get_value(v,"JG")) for k,v in dict_data.items() if k in cas_du_critere_controle_entreprise] 
+            liste=[calcul(get_value(v,"XI")+get_value(v,"VA")+get_value(v,"VB")-get_value(v,"VC")-get_value(v,"JG")+(get_value(v,"KX")-(get_value(v,"JA")+get_value(v,"JB")+get_value(v,"JD")+get_value(v,"JF")+get_value(v,"JC")+get_value(v,"JE"))),get_value(v,"CA")+get_value(v,"HA")) for k,v in dict_data.items() if k in cas_du_critere_controle_entreprise]
         else:
-            liste=[calcul(get_value(v,"XI")+get_value(v,"VA")+get_value(v,"VB")-get_value(v,"VC")-get_value(v,"JG")+(get_value(v,"KX")-(get_value(v,"JA")+get_value(v,"JB")+get_value(v,"JD")+get_value(v,"JF")+get_value(v,"JC")+get_value(v,"JE"))),get_value(v,"CA")-(get_value(v,"RN")+get_value(v,"RL"))+get_value(v,"HA")-get_value(v,"JG")) for k,v in dict_data.items()]  
+            liste=[calcul(get_value(v,"XI")+get_value(v,"VA")+get_value(v,"VB")-get_value(v,"VC")-get_value(v,"JG")+(get_value(v,"KX")-(get_value(v,"JA")+get_value(v,"JB")+get_value(v,"JD")+get_value(v,"JF")+get_value(v,"JC")+get_value(v,"JE"))),get_value(v,"CA")+get_value(v,"HA")) for k,v in dict_data.items()]
         return [valeur for valeur in liste if isinstance(valeur,str)==False] 
         '''for v in dict_data.values permet d'obtenir pour chaque entreprise le dictionnaire qui contient les informations sur les variables 
         '''
@@ -2968,22 +2945,32 @@ def ratio(serveur_name:str,user:str,password:str,bd_name:str,code:str,fichier:xl
         '''for v in dict_data.values permet d'obtenir pour chaque entreprise le dictionnaire qui contient les informations sur les variables 
         '''
     def taux_renu_capital():# Cette fonction calcul Taux de rémunération du capital (résultats distribués/(capital-dotation)) pour chaque entreprise du secteur. Ces coefficients sont sauvegardés dans une liste
-        if cas_du_critere_controle_entreprise:
-            liste=[calcul(get_value(v,"FN"),get_value(v,"CA")-(get_value(v,"RN")+get_value(v,"RL"))) for k,v in dict_data.items() if k in cas_du_critere_controle_entreprise]  
-        else:
-            liste=[calcul(get_value(v,"FN"),get_value(v,"CA")-(get_value(v,"RN")+get_value(v,"RL"))) for k,v in dict_data.items()]  
+        # FN est un decaissement negatif dans le TFT ; -FN est le dividende verse.
+        liste=[calcul(-get_value(v,"FN"),get_value(v,"CA")+get_value(v,"HA")) for k,v in dict_data.items()
+               if "FN" in v and v["FN"] is not None
+               and (not cas_du_critere_controle_entreprise or k in cas_du_critere_controle_entreprise)]
         return [valeur for valeur in liste if isinstance(valeur,str)==False] 
         '''for v in dict_data.values permet d'obtenir pour chaque entreprise le dictionnaire qui contient les informations sur les variables 
         '''
     def coeff_produc_employes():# Cette fonction calcul Coefficient de productivité par employés (valeur ajoutée/effectif clôture de l’exercice) pour chaque entreprise du secteur. Ces coefficients sont sauvegardés dans une liste
-        if cas_du_critere_controle_entreprise:
-            va=[get_value(v,"XC") for k,v in dict_data.items() if k in cas_du_critere_controle_entreprise] 
-            eff=[get_value(v,"YO") for k,v in dict_data_effectif.items() if k in cas_du_critere_controle_entreprise] # Il faut ajouter suppl1 pour les SMT la table n'est pas encore dans la base
-        else:
-            va=[get_value(v,"XC") for k,v in dict_data.items()] 
-            eff=[get_value(v,"YO") for k,v in dict_data_effectif.items()] # Il faut ajouter suppl1 pour les SMT la table n'est pas encore dans la base
-        liste=[calcul(va[i],eff[i]) for i in range(len(va))]
-        return [valeur/100 for valeur in liste if isinstance(valeur,str)==False] 
+        # La VA SMT reconstituee n'est pas directement comparable a XC.
+        # Decision retenue : NORMAL, XC observe et effectif disponible uniquement.
+        filtre=code+"%" if si_pour_division else code
+        resultats=Acces_sql.lancement_scripts_sql(
+            serveur_name,user,password,bd_name,["entreprises_productivite_normal.sql"],
+            replace=["code%",filtre],
+        )
+        entreprises_normal={ligne[0] for ligne in resultats[0]}
+        valeurs=[]
+        for entreprise, data in dict_data.items():
+            if entreprise not in entreprises_normal:
+                continue
+            if cas_du_critere_controle_entreprise and entreprise not in cas_du_critere_controle_entreprise:
+                continue
+            effectif=get_value(dict_data_effectif[entreprise],"YO")
+            if effectif>0:
+                valeurs.append(get_value(data,"XC") / effectif / 1_000_000)
+        return valeurs
         '''for v in dict_data.values permet d'obtenir pour chaque entreprise le dictionnaire qui contient les informations sur les variables 
         '''
     def coeff_produc_app():# Cette fonction calcul Coefficient de productivité de l’appareil productif en unité (valeur ajoutée/immobilisation corporelle nettes) pour chaque entreprise du secteur. Ces coefficients sont sauvegardés dans une liste
@@ -3044,6 +3031,7 @@ def ratio(serveur_name:str,user:str,password:str,bd_name:str,code:str,fichier:xl
         liste_variable=statistiques_ratios_duckdb(data_secteur)
 
         if si_pour_division:
+            adapter_libelles_ratios(fichier,"DIVISION"+" "+f"{code_division}")
             for i in range(len(liste_variable)):
                 for j in range(len(ligne)):
                     insert_in_excel(fichier,liste_variable[i][j],"DIVISION"+" "+f"{code_division}",ligne[j],colonne[i])
@@ -3053,6 +3041,7 @@ def ratio(serveur_name:str,user:str,password:str,bd_name:str,code:str,fichier:xl
             return data_secteur
 
         if si_pour_division==False and division_passant_par_secteur==False: # par secteur 
+            adapter_libelles_ratios(fichier,"ACTIVITE"+" "+f"{code_secteur}")
             for i in range(len(liste_variable)):
                 for j in range(len(ligne)):
                     insert_in_excel(fichier,liste_variable[i][j],"ACTIVITE"+" "+f"{code_secteur}",ligne[j],colonne[i])
@@ -3102,12 +3091,14 @@ def ratio_division_apartir_secteur(
     liste_variable=statistiques_ratios_duckdb(resultat)
 
     if cas_du_critere_controle_entreprise:
+        adapter_libelles_ratios(fichier,f"Divisions{code_division}")
         print("debut de l'insertion")
         for i in range(len(liste_variable)):
             for j in range(len(ligne)):
                 insert_in_excel(fichier,liste_variable[i][j],f"Divisions{code_division}",ligne[j],colonne[i])
         print("fin de l'insertion")
     else:
+        adapter_libelles_ratios(fichier,prefixe_feuille+" "+f"{code_division}")
         print("debut de l'insertion")
         for i in range(len(liste_variable)):
             for j in range(len(ligne)):
@@ -3271,7 +3262,7 @@ def  tft_selon_controle_entreprise(serveur_name:str,user:str,password:str,bd_nam
     code_ordonne=["ZA","FA","FB","FC","FD","FE","V","ZB","FF","FG","FH","FI","FJ","ZC","FK","FL","FM","FN","ZD","FO","FP","FQ","ZE","ZF","ZG","ZH"]
     valeur_ord=[valeur[code_variable.index(code_ordonne[i])] for i in range(len(code_ordonne))] # Prendre les valeurs dans l'ordre des réf donné dans le fichier excel (tableaux de synthèse 2018)
 
-    id_ligne=[140,142,143,144,145,146,148,149,150,151,152,153,154,155,157,158,159,160,161,163,164,165,166,167,168,169] # Les lignes qui doivent contenir les données (tft) selon le format du tableau de 2018
+    id_ligne=[140,142,143,144,145,146,147,148,150,151,152,153,154,155,157,158,159,160,161,163,164,165,166,167,168,169] # V en 147, ZB en 148 ; 149 est le titre des investissements.
     for j in range(len(valeur_ord)):
         insert_in_excel(fichier,valeur_ord[j],f"Divisions{type_controle[0]}",id_ligne[j],"I")
 

@@ -187,15 +187,15 @@
         },
         {
           "Indicateur": "Coefficient d'independance financiere",
-          "Definition": "Part des ressources propres dans les ressources stables et dettes assimilees.",
+          "Definition": "Ratio de la maquette : capitaux propres / ressources stables. Pour le SMT, le capital HA et le resultat HB constituent les capitaux propres ; HC represente les emprunts.",
           "Source": "passif",
-          "Formule": "(CP + HA) / (DF + HA + HC)"
+          "Formule": "(CP + HA + HB) / (DF + HA + HB + HC)"
         },
         {
           "Indicateur": "Coefficient d'endettement general",
           "Definition": "Poids de l'endettement global dans le total du passif.",
           "Source": "passif",
-          "Formule": "(DD + DP + HD) / (DZ + HZ)"
+          "Formule": "(DD + DP + HC + HD) / (DZ + HZ)"
         },
         {
           "Indicateur": "Coefficient d'endettement a court terme",
@@ -205,15 +205,15 @@
         },
         {
           "Indicateur": "Coefficient de liquidite",
-          "Definition": "Capacite de couverture des engagements courants par les actifs courants ajustes.",
+          "Definition": "Fonds de roulement (ressources stables - actifs immobilises) rapporte aux valeurs de roulement (actif circulant hors tresorerie). Les lignes G et H sont celles du systeme SMT.",
           "Source": "actif, passif",
-          "Formule": "(BK - DP + HA + HC - GA) / (BK + DP + GB + GC + HD)"
+          "Formule": "(DF - AZ + HA + HB + HC - GA) / (BK + GB + GC), exprime en pourcentage"
         },
         {
-          "Indicateur": "Coefficient d'autofinancement des investissements",
-          "Definition": "Couverture des investissements par l'autofinancement.",
-          "Source": "actif, resultat",
-          "Formule": "(FA + KX - (JA + JB + JD + JF + JC)) / (AZ + GA)"
+          "Indicateur": "CAF / immobilisations nettes",
+          "Definition": "Convention historique retenue : capacite d'autofinancement globale rapportee aux immobilisations nettes. Une CAF absente n'est pas remplacee par zero et le ratio est exclu des statistiques ; N/A si aucune valeur n'est disponible.",
+          "Source": "actif, tft (systeme NORMAL)",
+          "Formule": "FA / (AZ + GA), exprime en pourcentage"
         },
         {
           "Indicateur": "Taux d'investissement de l'exercice",
@@ -273,7 +273,7 @@
           "Indicateur": "Duree moyenne du credit client",
           "Definition": "Creances clients exprimees en jours de chiffre d'affaires TTC estime.",
           "Source": "actif, resultat",
-          "Formule": "(BI + GC) / ((XB + KA + KB) * 1.18), converti en jours"
+          "Formule": "360 * (BI + GC) / ((XB + KA + KB) * 1.18), en jours"
         },
         {
           "Indicateur": "Duree moyenne du credit fournisseur",
@@ -283,9 +283,9 @@
         },
         {
           "Indicateur": "Rentabilite en capital",
-          "Definition": "Resultat net corrige rapporte au capital corrige.",
+          "Definition": "Resultat net corrige rapporte au capital ou a la dotation (CA pour NORMAL, HA pour SMT), sans deduire les charges d'amortissement ou de provision du capital.",
           "Source": "resultat, passif",
-          "Formule": "(XI + VA + VB - VC - JG + KX - (JA + JB + JD + JF + JC + JE)) / (CA - (RN + RL) + HA - JG)"
+          "Formule": "(XI + VA + VB - VC - JG + KX - (JA + JB + JD + JF + JC + JE)) / (CA + HA)"
         },
         {
           "Indicateur": "Rentabilite de l'activite",
@@ -295,15 +295,15 @@
         },
         {
           "Indicateur": "Taux de remuneration du capital",
-          "Definition": "Resultats distribues rapportes au capital corrige.",
-          "Source": "passif, resultat",
-          "Formule": "FN / (CA - (RN + RL))"
+          "Definition": "Dividendes verses rapportes au capital ou a la dotation. FN represente un decaissement negatif dans le TFT. Une valeur absente est exclue des statistiques ; N/A si aucune valeur n'est disponible.",
+          "Source": "passif, tft (systeme NORMAL)",
+          "Formule": "-FN / (CA + HA), exprime en pourcentage"
         },
         {
           "Indicateur": "Productivite par employe",
-          "Definition": "Valeur ajoutee par effectif total.",
-          "Source": "resultat, effectif_interne_salaire",
-          "Formule": "XC / effectif YO"
+          "Definition": "Valeur ajoutee observee par salarie, en millions de FCFA, pour les entreprises NORMAL uniquement. Les SMT sont exclues car leur VA reconstituee n'est pas directement comparable a XC. XC absent ou effectif indisponible/nul : exclusion des statistiques ; N/A si aucune valeur exploitable.",
+          "Source": "entreprise (NORMAL), resultat, effectif_externe_facture (YO total general)",
+          "Formule": "XC / effectif YO / 1 000 000"
         },
         {
           "Indicateur": "Productivite de l'appareil productif",

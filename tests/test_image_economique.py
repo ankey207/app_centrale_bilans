@@ -1,0 +1,337 @@
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import pandas as pd
+from openpyxl import Workbook, load_workbook
+from openpyxl.utils.cell import range_boundaries
+
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "APP"))
+import module_image_economique as image
+
+
+def enterprises_fixture():
+    return pd.DataFrame({
+        "Division": ["01"] * 3,
+        "Forme_Juridique": ["SARL"] * 3,
+        "Taille_Entreprise": ["Petites Entreprises"] * 3,
+        "Ville": ["ABIDJAN"] * 3,
+        "Effectif": [1, 2, 3],
+        "Chiffre_Affaire": [10, 20, 30],
+        "Valeur_Ajoutee": [2, 4, 6],
+        "Resultat": [1, 2, 3],
+        "NOM_ENT": ["Entreprise A", "Entreprise B", "Entreprise C"],
+        "SIGLE_ENT": ["A", "B", "C"],
+        "COD_SECT_ACTI": ["0111"] * 3,
+    })
+
+
+class EconomicCommentsTests(unittest.TestCase):
+    def setUp(self):
+        self.source_wb = Workbook()
+        self.target_wb = Workbook()
+        self.source = self.source_wb.active
+        self.target = self.target_wb.active
+        self.addCleanup(self.source_wb.close)
+        self.addCleanup(self.target_wb.close)
+
+    def fill_ratios(self, value):
+        for row in (182, 184, 187, 261):
+            for column in ("E", "F", "G", "H", "I", "J", "K"):
+                self.source[f"{column}{row}"] = value
+
+    def populate_analysis(self, entd, city_order):
+        totals = {"ca": 60, "va": 12, "resultat": 6, "effectif": 6}
+        image.populate_analyse_sheet(
+            self.target, "Essai", image.build_legal_table(entd),
+            image.build_geo_table(entd, city_order), image.build_size_table(entd), totals, "2023",
+        )
+
+    def test_size_classification_uses_turnover_only_at_all_boundaries(self):
+        for ca, employees, expected in [
+            (0, 100, "Petites Entreprises"),
+            (29_999_999, 100, "Petites Entreprises"),
+            (30_000_000, 100, "P.M.E."),
+            (999_999_999, 100, "P.M.E."),
+            (1_000_000_000, 0, "Grandes Entreprises"),
+        ]:
+            with self.subTest(ca=ca, employees=employees):
+                self.assertEqual(image.classify_size({"Chiffre_Affaire": ca, "Effectif": employees}), expected)
+
+    def test_abbreviated_amounts_keep_decimal_precision_in_french(self):
+        for amount, expected in [
+            (1_900_000_000, "1,9 Milliards"),
+            (1_855_167_356.71, "1,86 Milliards"),
+            (-2_311_191_979, "-2,31 Milliards"),
+            (1_250_000, "1,25 Millions"),
+            (-1_250_000, "-1,25 Millions"),
+            (2_000_000, "2 Millions"),
+            (123_456, "123 456"),
+            (0, "0"),
+        ]:
+            with self.subTest(amount=amount):
+                self.assertEqual(image.mont(amount), expected)
+
+    def test_negative_va_comment_reports_present_sizes_without_positive_dominance(self):
+        entd = enterprises_fixture()
+        entd["Valeur_Ajoutee"] = [-1_000_000, -1_000_000, -1_000_000]
+        totals = {"ca": 60, "va": -3_000_000, "resultat": 6, "effectif": 6}
+        image.populate_analyse_sheet(
+            self.target, "Essai", image.build_legal_table(entd),
+            image.build_geo_table(entd, ["ABIDJAN", "AUTRES"]),
+            image.build_size_table(entd), totals, "2024",
+        )
+        comment = self.target["A54"].value
+        self.assertIn("négative", comment)
+        self.assertIn("-3 Millions FCFA", comment)
+        self.assertIn("Petites Entreprises", comment)
+        self.assertNotIn("Grandes Entreprises", comment)
+        self.assertNotIn("réalisée à", comment)
+        self.assertNotIn("-0.0%", comment)
+
+    def test_unavailable_ratios_remain_unavailable_in_cells_and_comment(self):
+        self.fill_ratios("N/A")
+        image.populate_ratio_sheet(self.target, self.source, "Essai", "2023")
+        self.assertEqual(self.target["P11"].value, "N/A")
+        self.assertIn("N/A", self.target["A2"].value)
+        self.assertNotIn("0%", self.target["A2"].value)
+
+    def test_zero_ratios_remain_real_zero_in_comment(self):
+        self.fill_ratios(0)
+        image.populate_ratio_sheet(self.target, self.source, "Essai", "2023")
+        self.assertEqual(self.target["P11"].value, 0)
+        self.assertIn("moyen est de 0%", self.target["A2"].value)
+        self.assertNotIn("N/A", self.target["A2"].value)
+
+    def test_fractional_ratios_are_not_truncated_in_comment(self):
+        self.fill_ratios(42.75)
+        image.populate_ratio_sheet(self.target, self.source, "Essai", "2023")
+        self.assertEqual(self.target["P11"].value, 42.75)
+        self.assertIn("42.75%", self.target["A2"].value)
+        self.assertNotIn("42%", self.target["A2"].value)
+
+    def test_productivity_label_discloses_normal_population_and_million_unit(self):
+        image.populate_ratio_sheet(self.target, self.source, "Essai", "2024")
+        self.assertIn("NORMAL", self.target["G68"].value or "")
+        self.assertIn("million CFA", self.target["G68"].value)
+
+    def test_tft_variation_v_is_written(self):
+        self.source["I147"] = 17
+        image.populate_bilan_sheet(self.target, self.source, "Essai", "2023")
+        self.assertEqual(self.target["J146"].value, 17)
+
+    def test_tft_net_flow_comment_uses_zg(self):
+        self.source["I168"] = 123
+        self.target["J148"] = 999
+        image.populate_bilan_sheet(self.target, self.source, "Essai", "2023")
+        self.assertEqual(self.target["J167"].value, 123)
+        self.assertIn("flux de trésorerie net est de 123 FCFA", self.target["A134"].value)
+        self.assertNotIn("999 FCFA", self.target["A134"].value)
+
+    def test_absent_tft_keeps_cells_empty_and_reports_unavailable_metrics(self):
+        image.populate_bilan_sheet(self.target, self.source, "Essai", "2023")
+        for cell in ("J139", "J141", "J167"):
+            self.assertIsNone(self.target[cell].value)
+        comment = self.target["A134"].value
+        self.assertNotIn("0 FCFA", comment)
+        self.assertIn("N/A", comment)
+        self.assertIn("indisponible", comment)
+        for metric in ("trésorerie nette initiale", "capacité d'autofinancement", "flux de trésorerie net"):
+            self.assertIn(metric, comment)
+
+    def test_partial_tft_reports_only_absent_metrics_and_preserves_real_zero(self):
+        self.source["I140"] = 0
+        self.source["I168"] = 123
+        image.populate_bilan_sheet(self.target, self.source, "Essai", "2023")
+        self.assertEqual(self.target["J139"].value, 0)
+        self.assertIsNone(self.target["J141"].value)
+        self.assertEqual(self.target["J167"].value, 123)
+        comment = self.target["A134"].value
+        self.assertIn("trésorerie nette initiale est de 0 FCFA", comment)
+        self.assertIn("capacité d'autofinancement est indisponible (N/A)", comment)
+        self.assertIn("flux de trésorerie net est de 123 FCFA", comment)
+        self.assertEqual(comment.count("N/A"), 1)
+
+    def test_tft_na_marker_is_not_rendered_as_zero(self):
+        self.source["I140"] = 0
+        self.source["I142"] = "N/A"
+        self.source["I168"] = 0
+        image.populate_bilan_sheet(self.target, self.source, "Essai", "2023")
+        self.assertEqual(self.target["J141"].value, "N/A")
+        comment = self.target["A134"].value
+        self.assertIn("capacité d'autofinancement est indisponible (N/A)", comment)
+        self.assertEqual(comment.count("0 FCFA"), 2)
+
+    def test_legal_comment_excludes_total_and_absent_forms_when_counts_tie(self):
+        self.populate_analysis(enterprises_fixture(), ["ABIDJAN", "AUTRES"])
+        comment = self.target["A1"].value
+        self.assertIn("3 entreprises", comment)
+        self.assertIn("SARL", comment)
+        for excluded in ("Total", "TOTAL", "Etablissement public", "Société Anonyme", "Entreprise individuelle", "Autres"):
+            self.assertNotIn(excluded, comment)
+
+    def test_geo_comment_does_not_claim_a_zero_count_city_is_dominant(self):
+        entd = enterprises_fixture()
+        entd["Ville"] = "AUTRES"
+        self.populate_analysis(entd, ["ABIDJAN", "AUTRES"])
+        comment = self.target["A41"].value
+        self.assertNotIn("ABIDJAN", comment)
+        self.assertNotIn("majoritairement", comment)
+        self.assertIn("6 FCFA", comment)
+
+    def test_geo_comment_supports_no_named_city_rows(self):
+        entd = enterprises_fixture()
+        entd["Ville"] = "AUTRES"
+        self.populate_analysis(entd, ["AUTRES"])
+        self.assertNotIn("majoritairement", self.target["A41"].value)
+        self.assertIn("6 FCFA", self.target["A41"].value)
+
+
+class EconomicTemplateLayoutTests(unittest.TestCase):
+    def setUp(self):
+        self.template = Path(__file__).resolve().parents[1] / "Maquette Excel" / "modele_imageeco.xlsx"
+        self.workbook = load_workbook(self.template)
+        self.addCleanup(self.workbook.close)
+
+    def test_short_geography_clears_old_cities_and_keeps_other_total_rows(self):
+        ws = self.workbook["Analyse"]
+        old_style = ws["A28"]._style
+        old_merges = set(str(item) for item in ws.merged_cells.ranges)
+        entd = enterprises_fixture()
+        image.populate_analyse_sheet(
+            ws, "Essai", image.build_legal_table(entd),
+            image.build_geo_table(entd, ["ABIDJAN", "AUTRES"]),
+            image.build_size_table(entd),
+            {"ca": 60, "va": 12, "resultat": 6, "effectif": 6}, "2024",
+        )
+        self.assertEqual(ws["A25"].value, "ABIDJAN")
+        self.assertEqual(ws["C25"].value, 3)
+        self.assertTrue(all(ws[f"A{row}"].value is None for row in range(26, 38)))
+        self.assertEqual(ws["A38"].value, "AUTRES")
+        self.assertEqual(ws["C38"].value, 0)
+        self.assertEqual(ws["A39"].value, "TOTAL")
+        self.assertEqual(ws["C39"].value, 3)
+        self.assertEqual(ws["E39"].value, 60)
+        self.assertEqual(ws["A28"]._style, old_style)
+        self.assertEqual(set(str(item) for item in ws.merged_cells.ranges), old_merges)
+
+    def test_rankings_saved_print_areas_cover_all_rows_and_amount_columns(self):
+        for sheet, count, expected_bounds in [
+            ("ClassementVA", 350, (1, 1, 5, 355)),
+            ("ClassementCA", 141, (1, 1, 6, 154)),
+            ("ClassementCA", 3, (1, 1, 6, 16)),
+        ]:
+            with self.subTest(sheet=sheet, count=count):
+                entd = pd.concat([enterprises_fixture()] * count, ignore_index=True).head(count)
+                workbook = load_workbook(self.template)
+                self.addCleanup(workbook.close)
+                ws = workbook[sheet]
+                if sheet == "ClassementVA":
+                    image.populate_classement_va(ws, entd, "Essai", "2024")
+                else:
+                    image.populate_classement_ca(ws, entd)
+                with tempfile.TemporaryDirectory() as temp:
+                    output = Path(temp) / "ranking.xlsx"
+                    workbook.save(output)
+                    with output.open("rb") as stream:
+                        saved = load_workbook(stream)
+                    try:
+                        print_range = str(saved[sheet].print_area).split("!", 1)[1]
+                        self.assertEqual(range_boundaries(print_range), expected_bounds)
+                        final_row = expected_bounds[3]
+                        amount_column = expected_bounds[2]
+                        self.assertIsNotNone(saved[sheet].cell(final_row, amount_column).value)
+                    finally:
+                        saved.close()
+
+
+class EconomicWorkspaceTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.template = self.root / "template.xlsx"
+        workbook = Workbook()
+        workbook.active.title = "Analyse"
+        for name in ("EffectifSalaire", "BilanTFT", "Ratio (2)", "ClassementVA", "ClassementCA"):
+            workbook.create_sheet(name)
+        workbook.save(self.template)
+        workbook.close()
+        self.workspace = self.root / "images"
+        self.workspace.mkdir()
+        self.sentinel = self.workspace / "user_file.txt"
+        self.sentinel.write_text("keep", encoding="utf-8")
+        self.source_paths = []
+        real_load_workbook = image.load_workbook
+
+        def tracked_load_workbook(*args, **kwargs):
+            workbook = real_load_workbook(*args, **kwargs)
+            self.addCleanup(workbook.close)
+            return workbook
+
+        workbook_patch = patch.object(image, "load_workbook", side_effect=tracked_load_workbook)
+        workbook_patch.start()
+        self.addCleanup(workbook_patch.stop)
+        for name, value in [
+            ("infer_exercice", "2023"), ("load_labels", {"01": "Essai"}),
+            ("load_enterprises_from_duckdb", enterprises_fixture()),
+            ("determine_global_city_order", ["ABIDJAN", "AUTRES"]),
+        ]:
+            mocked = patch.object(image, name, return_value=value)
+            mocked.start()
+            self.addCleanup(mocked.stop)
+        source_patch = patch.object(image, "generate_centrale_source", side_effect=self.create_source)
+        source_patch.start()
+        self.addCleanup(source_patch.stop)
+
+    def create_source(self, database, niveau, code, work_dir):
+        path = work_dir / f"source_centrale_{niveau}_{code}.xlsx"
+        workbook = Workbook()
+        workbook.active.title = "DIVISION 01"
+        workbook.active["I168"] = 123
+        workbook.active["E264"] = "N/A"
+        workbook.save(path)
+        workbook.close()
+        self.source_paths.append(path)
+        return path
+
+    def produce(self, **kwargs):
+        return image.produire_images_economiques("unused.db", str(self.template), "division", ["01"], **kwargs)
+
+    def test_supplied_workspace_contains_final_artifact_and_no_source(self):
+        output = self.produce(work_dir=self.workspace)
+        self.assertEqual(output.parent, self.workspace / "sorties")
+        self.assertTrue(output.is_file())
+        self.assertTrue(self.sentinel.is_file())
+        self.assertTrue(self.source_paths)
+        self.assertTrue(all(not path.exists() for path in self.source_paths))
+        workbook = load_workbook(output, read_only=True)
+        try:
+            self.assertIn("123 FCFA", workbook["BilanTFT"]["A134"].value)
+            self.assertEqual(len(workbook.sheetnames), 6)
+        finally:
+            workbook.close()
+
+    def test_failure_preserves_supplied_workspace_but_removes_temporary_source(self):
+        with patch.object(image, "populate_ratio_sheet", side_effect=RuntimeError("test failure")):
+            with self.assertRaisesRegex(RuntimeError, "test failure"):
+                self.produce(work_dir=self.workspace)
+        self.assertTrue(self.sentinel.is_file())
+        self.assertTrue(self.source_paths)
+        self.assertTrue(all(not path.exists() for path in self.source_paths))
+
+    def test_failure_removes_automatically_owned_workspace(self):
+        owned = self.root / "automatically_owned"
+        owned.mkdir()
+        with patch.object(image.tempfile, "mkdtemp", return_value=str(owned)):
+            with patch.object(image, "populate_ratio_sheet", side_effect=RuntimeError("test failure")):
+                with self.assertRaisesRegex(RuntimeError, "test failure"):
+                    self.produce()
+        self.assertFalse(owned.exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

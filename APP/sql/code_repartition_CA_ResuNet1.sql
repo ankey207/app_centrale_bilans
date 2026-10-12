@@ -1,29 +1,40 @@
-select concat('XB','+','KA','+','KB') as iden,b.secteur,b.GREF_REGCOM as code_ent,sum(try_convert(float,ltrim(rtrim(replace(replace(b.MNT_NET_EXO,' ',''),' ',''))))) as montant from (select distinct resu.REF_LIG,concat(activites.COD_SECT_ACTI,':',secteur_activite.LIB_SECT_ACTI) as secteur
-,resu.GREF_REGCOM,resu.MNT_NET_EXO,resu.MNT_NET_EXO_PRE,resu.CODE_NOTE,resu.COD_SYST
-from (select distinct * from resultat  where resultat.REF_LIG in ('XB','KA','KB')) as resu 
-inner join entreprise on resu.GREF_REGCOM=entreprise.GREF_REGCOM inner join activites
-on entreprise.COD_CLS_ACTI=activites.COD_CLS_ACTI inner join secteur_activite
-on secteur_activite.COD_SECT_ACTI=activites.COD_SECT_ACTI) as b group by b.secteur,b.GREF_REGCOM
-union
-select distinct concat('resu_net','_','id') as iden,resu.secteur,resu.code_ent,resu.VA as montant from 
-(select distinct c3.secteur,c3.GREF_REGCOM as code_ent,sum(try_convert(float,ltrim(rtrim(replace(replace(c3.MNT_NET_EXO,' ',''),' ',''))))) as VA from (select distinct a3.REF_LIG,concat(activites.COD_SECT_ACTI,':',secteur_activite.LIB_SECT_ACTI) as secteur
-, a3.GREF_REGCOM,a3.MNT_NET_EXO,a3.MNT_NET_EXO_PRE,a3.CODE_NOTE,a3.COD_SYST from 
-(SELECT distinct * FROM resultat where resultat.REF_LIG='XI') as a3 
-inner join entreprise on a3.GREF_REGCOM=entreprise.GREF_REGCOM inner join activites
-on entreprise.COD_CLS_ACTI=activites.COD_CLS_ACTI inner join secteur_activite
-on secteur_activite.COD_SECT_ACTI=activites.COD_SECT_ACTI) as c3 group by c3.secteur,c3.GREF_REGCOM
-union
-select distinct b2.secteur as secteur,b2.code_ent as code_ent,(b1.VA_KX-b2.VA_JABDFCE) as VA from
-(select distinct c1.secteur,c1.GREF_REGCOM as code_ent,sum(try_convert(float,ltrim(rtrim(replace(replace(c1.MNT_NET_EXO,' ',''),' ',''))))) as VA_KX from (select distinct a1.REF_LIG,concat(activites.COD_SECT_ACTI,':',secteur_activite.LIB_SECT_ACTI) as secteur
-, a1.GREF_REGCOM,a1.MNT_NET_EXO,a1.MNT_NET_EXO_PRE,a1.CODE_NOTE,a1.COD_SYST from
-(SELECT distinct * FROM resultat where REF_LIG='KX') as a1
-inner join entreprise on a1.GREF_REGCOM=entreprise.GREF_REGCOM inner join activites
-on entreprise.COD_CLS_ACTI=activites.COD_CLS_ACTI inner join secteur_activite
-on secteur_activite.COD_SECT_ACTI=activites.COD_SECT_ACTI) as c1 group by c1.secteur,c1.GREF_REGCOM) as b1 inner join
-(select distinct c2.secteur,c2.GREF_REGCOM as code_ent,sum(try_convert(float,ltrim(rtrim(replace(replace(c2.MNT_NET_EXO,' ',''),' ',''))))) as VA_JABDFCE from (select distinct a2.REF_LIG,concat(activites.COD_SECT_ACTI,':',secteur_activite.LIB_SECT_ACTI) as secteur
-, a2.GREF_REGCOM,a2.MNT_NET_EXO,a2.MNT_NET_EXO_PRE,a2.CODE_NOTE,a2.COD_SYST from
-(SELECT distinct * FROM resultat where REF_LIG in ('JA','JB','JD','JF','JC','JE')) as a2
-inner join entreprise on a2.GREF_REGCOM=entreprise.GREF_REGCOM inner join activites
-on entreprise.COD_CLS_ACTI=activites.COD_CLS_ACTI inner join secteur_activite
-on secteur_activite.COD_SECT_ACTI=activites.COD_SECT_ACTI) as c2 group by c2.secteur,c2.GREF_REGCOM) as b2  
-on b1.code_ent=b2.code_ent) as resu order by secteur,iden collate nocase;
+-- Un CA et un resultat net au plus par entreprise, selon le systeme declare.
+WITH lignes AS (
+    SELECT GREF_REGCOM, REF_LIG, try_cast(nullif(replace(replace(replace(trim(cast(MNT_NET_EXO AS varchar)), ' ', ''), chr(160), ''), ',', '.'), '') AS double) AS montant
+    FROM (SELECT DISTINCT GREF_REGCOM, REF_LIG, MNT_NET_EXO, MNT_NET_EXO_PRE, CODE_NOTE, COD_SYST FROM resultat)
+    WHERE REF_LIG IN ('XB', 'KA', 'KB', 'XI', 'KX', 'VA', 'VB', 'VC', 'JG', 'JA', 'JB', 'JC', 'JD', 'JE', 'JF')
+), comptes AS (
+    SELECT GREF_REGCOM,
+        sum(montant) FILTER (WHERE REF_LIG IN ('XB', 'KA', 'KB')) AS ca,
+        sum(montant) FILTER (WHERE REF_LIG = 'XI') AS rn_normal,
+        sum(montant) FILTER (WHERE REF_LIG = 'KX') AS recettes_smt,
+        sum(CASE
+            WHEN REF_LIG IN ('KX', 'VA', 'VB') THEN coalesce(montant, 0)
+            WHEN REF_LIG IN ('JA', 'JB', 'JC', 'JD', 'JE', 'JF', 'VC', 'JG') THEN -coalesce(montant, 0)
+            ELSE 0 END) AS rn_smt_reconstitue
+    FROM lignes GROUP BY GREF_REGCOM
+), bilans AS (
+    SELECT GREF_REGCOM, sum(try_cast(nullif(replace(replace(replace(trim(cast(MNT_NET_EXO AS varchar)), ' ', ''), chr(160), ''), ',', '.'), '') AS double)) AS rn_smt_declare
+    FROM (SELECT DISTINCT GREF_REGCOM, REF_LIG, MNT_NET_EXO, MNT_NET_EXO_PRE, CODE_NOTE, COD_SYST FROM passif)
+    WHERE REF_LIG = 'HB' GROUP BY GREF_REGCOM
+), valeurs AS (
+    SELECT e.GREF_REGCOM AS code_ent,
+        concat(e.COD_SECT_ACTI, ':', s.LIB_SECT_ACTI) AS secteur,
+        c.ca,
+        CASE
+            WHEN upper(trim(e.SYS_PRAT)) = 'NORMAL' THEN c.rn_normal
+            WHEN replace(upper(trim(e.SYS_PRAT)), '.', '') = 'SMT' THEN
+                coalesce(b.rn_smt_declare,
+                    CASE WHEN c.recettes_smt IS NOT NULL THEN c.rn_smt_reconstitue END)
+        END AS rn
+    FROM entreprise e
+    INNER JOIN secteur_activite s ON e.COD_SECT_ACTI = s.COD_SECT_ACTI
+    LEFT JOIN comptes c ON e.GREF_REGCOM = c.GREF_REGCOM
+    LEFT JOIN bilans b ON e.GREF_REGCOM = b.GREF_REGCOM
+), contributions AS (
+    SELECT 'resu_net_id' AS iden, secteur, code_ent, rn AS montant FROM valeurs WHERE rn IS NOT NULL
+    UNION ALL
+    SELECT 'XB+KA+KB' AS iden, secteur, code_ent, ca AS montant FROM valeurs WHERE ca IS NOT NULL
+)
+SELECT iden, secteur, code_ent, montant FROM contributions
+ORDER BY secteur, iden COLLATE NOCASE;

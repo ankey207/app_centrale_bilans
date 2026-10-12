@@ -5,16 +5,21 @@ Migration ciblee des donnees Centrale de bilans vers DuckDB.
 Le script charge uniquement les tables utilisees par les requetes de production
 presentes dans `APP/sql`.
 
+La base cible est toujours recreee entierement. La nouvelle base est construite
+a cote de l'ancienne, qui n'est remplacee qu'une fois la migration terminee sans
+erreur.
+
 Exemple:
-    python preparer_base_duckdb/migrate_to_duckdb.py --database centrale.duckdb --source "C:\\data\\bilan" --source "C:\\data\\tables" --replace
+    python preparer_base_duckdb/migrate_to_duckdb.py --database centrale.duckdb --source "C:\\data\\bilan" --source "C:\\data\\tables"
 
 Usage avec les chemins configures dans ce fichier:
-    python preparer_base_duckdb/migrate_to_duckdb.py --replace
+    python preparer_base_duckdb/migrate_to_duckdb.py
 """
 
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import unicodedata
 from pathlib import Path
@@ -99,10 +104,6 @@ TABLE_COLUMNS = {
     "ligne_comp_charges": ["NO_CPTE", "REF_CHRG", "LIB_CHRG", "COD_SYST", "TABLEAU", "REFGRAS", "RANG", "CONSO_INTER", "COMPL_NOTE_33"],
     "pays": ["COD_PAYS", "LIB_PAYS", "ORG_PAYS"],
 }
-
-
-# Tables qui ne sont plus utilisees : supprimees lors d'une migration avec --replace.
-OBSOLETE_TABLES = ["ligne_note_13"]
 
 
 NUMERIC_COLUMNS = {
@@ -285,11 +286,14 @@ def prepare_dataframe(df: pd.DataFrame, table: str) -> pd.DataFrame:
     return df
 
 
-def create_tables(conn: duckdb.DuckDBPyConnection, replace: bool):
-    if replace:
-        for table in [*TABLE_COLUMNS, *OBSOLETE_TABLES]:
-            conn.execute(f'DROP TABLE IF EXISTS "{table}"')
+def create_tables(conn: duckdb.DuckDBPyConnection):
     conn.execute(DDL_PATH.read_text(encoding="utf-8"))
+
+
+def supprimer_base(path: Path):
+    """Supprime une base DuckDB et son journal (.wal) s'ils existent."""
+    for fichier in (path, path.with_name(path.name + ".wal")):
+        fichier.unlink(missing_ok=True)
 
 
 def insert_dataframe(conn: duckdb.DuckDBPyConnection, table: str, df: pd.DataFrame):
@@ -301,29 +305,47 @@ def insert_dataframe(conn: duckdb.DuckDBPyConnection, table: str, df: pd.DataFra
     conn.unregister(temp_name)
 
 
-def migrate(database: Path, source_dirs: list[Path] | None, replace: bool):
+def migrate(database: Path, source_dirs: list[Path] | None):
     files = discover_files(source_dirs) if source_dirs else configured_files()
     missing = [table for table in TABLE_COLUMNS if table not in files]
 
     print(f"Exercice: {EXERCICE}")
-    print(f"Base cible: {database}")
+    print(f"Base cible: {database} (recreee entierement)")
     print("Mode source: " + ("scan de dossiers --source" if source_dirs else "chemins configures dans SOURCE_FILES"))
     print(f"Tables attendues: {len(TABLE_COLUMNS)}")
     print(f"Fichiers trouves: {len(files)}")
     if missing:
         print("Tables sans fichier source: " + ", ".join(missing))
 
-    conn = duckdb.connect(str(database))
+    # La nouvelle base est construite a cote de l'ancienne : en cas d'echec,
+    # l'ancienne base reste intacte.
+    database.parent.mkdir(parents=True, exist_ok=True)
+    base_temporaire = database.with_name(database.name + ".tmp")
+    supprimer_base(base_temporaire)
+    conn = duckdb.connect(str(base_temporaire))
     try:
-        create_tables(conn, replace=replace)
+        create_tables(conn)
         for table, path in sorted(files.items()):
             print(f"Migration {table:30s} <- {path}")
             df = prepare_dataframe(read_source_file(path), table)
             insert_dataframe(conn, table, df)
             count = conn.execute(f'SELECT COUNT(*) FROM "{table}"').fetchone()[0]
             print(f"  OK: {len(df):,} lignes chargees, total table={count:,}")
-    finally:
         conn.close()
+    except BaseException:
+        conn.close()
+        supprimer_base(base_temporaire)
+        raise
+
+    # Le journal (.wal) de l'ancienne base ne doit pas etre rejoue sur la nouvelle.
+    database.with_name(database.name + ".wal").unlink(missing_ok=True)
+    try:
+        os.replace(base_temporaire, database)
+    except OSError:
+        print(f"La nouvelle base est prete dans {base_temporaire}, mais {database} n'a pas pu etre remplacee "
+              "(fichier ouvert par un autre programme ?).")
+        raise
+    print(f"Base {database} remplacee par la nouvelle migration.")
 
 
 def parse_args():
@@ -340,10 +362,10 @@ def parse_args():
         type=Path,
         help="Dossier source CSV/XLSX. Si absent, le script utilise SOURCE_FILES.",
     )
-    parser.add_argument("--replace", action="store_true", help="Supprime et recree les tables ciblees avant chargement.")
+    parser.add_argument("--replace", action="store_true", help="Sans effet, conserve pour compatibilite : la base est toujours recreee.")
     return parser.parse_args()
 
 
 if __name__ == "__main__":
     args = parse_args()
-    migrate(args.database, args.source, args.replace)
+    migrate(args.database, args.source)
