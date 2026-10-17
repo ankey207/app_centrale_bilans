@@ -121,6 +121,8 @@ class ProductionPageTests(unittest.TestCase):
         self.db_upload = Upload(db_path.read_bytes(), "base.duckdb", "db-one")
         self.excel_upload = Upload(b"untouched template", "template.xlsx", "excel-one")
         self.ui = load_ui()
+        # Ces tests de cycle de vie utilisent une base sans liasse comptable.
+        self.ui.avertissements_declarations = lambda *args: []
         fixture = types.ModuleType("_production_workflow_fixture")
         fixture.ui = self.ui
         fixture.uploads = {"Base DuckDB": self.db_upload, "Maquette Excel": self.excel_upload}
@@ -231,6 +233,14 @@ class ProductionPageTests(unittest.TestCase):
         self.assertEqual(len(self.app.get("download_button")), 1)
         self.assertEqual(self.app.session_state["production_result"]["log"], "partial log")
         self.assertEqual(self.app.session_state["production_result"]["data"], b"produced workbook")
+
+    def test_declaration_warnings_survive_rerun_and_allow_download(self):
+        self.ui.avertissements_declarations = lambda *args: ["Valeurs déclarées conservées"]
+        self.launch()
+        self.app.run()
+        self.assertEqual(len(self.app.warning),1)
+        self.assertIn("Valeurs déclarées conservées",self.app.warning[0].value)
+        self.assertEqual(len(self.app.get("download_button")),1)
 
 
 class SelectionAndImageTrackingTests(unittest.TestCase):

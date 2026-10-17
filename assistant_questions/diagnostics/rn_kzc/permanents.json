@@ -1,0 +1,227 @@
+{
+  "question": "nombre de salariés permanents nationaux et non nationaux",
+  "requete": {
+    "source_model": "effectifs_par_categorie",
+    "dimensions": [
+      "categorie_code",
+      "personnel"
+    ],
+    "filters": [
+      "categorie_code IN ('YA','YB','YC','YD','YE','YF','YG','YH','YI','YJ','YK','YL','YM','YN')"
+    ],
+    "measures": [
+      {
+        "formula": "sum(nationaux_hommes) + sum(nationaux_femmes)",
+        "name": "nationaux"
+      },
+      {
+        "formula": "sum(uemoa_hommes) + sum(uemoa_femmes) + sum(hors_uemoa_hommes) + sum(hors_uemoa_femmes)",
+        "name": "non_nationaux"
+      },
+      {
+        "formula": "sum(effectif)",
+        "name": "nombre_total"
+      }
+    ]
+  },
+  "categories_source": [
+    {
+      "categorie_code": "YA",
+      "personnel": "Interne",
+      "nationaux": 18017.0,
+      "non_nationaux": 4167.0,
+      "nombre_total": 22184.0
+    },
+    {
+      "categorie_code": "YE",
+      "personnel": "Interne",
+      "nationaux": 642170.0,
+      "non_nationaux": 37373.0,
+      "nombre_total": 679543.0
+    },
+    {
+      "categorie_code": "YM",
+      "personnel": "Extérieur",
+      "nationaux": 69700.0,
+      "non_nationaux": 1796.0,
+      "nombre_total": 71496.0
+    },
+    {
+      "categorie_code": "YK",
+      "personnel": "Extérieur",
+      "nationaux": 76926.0,
+      "non_nationaux": 1601.0,
+      "nombre_total": 78527.0
+    },
+    {
+      "categorie_code": "YC",
+      "personnel": "Interne",
+      "nationaux": 174893.0,
+      "non_nationaux": 7820.0,
+      "nombre_total": 182713.0
+    },
+    {
+      "categorie_code": "YJ",
+      "personnel": "Extérieur",
+      "nationaux": 9074.0,
+      "non_nationaux": 144.0,
+      "nombre_total": 9218.0
+    },
+    {
+      "categorie_code": "YI",
+      "personnel": "Extérieur",
+      "nationaux": 2764.0,
+      "non_nationaux": 516.0,
+      "nombre_total": 3280.0
+    },
+    {
+      "categorie_code": "YL",
+      "personnel": "Extérieur",
+      "nationaux": 89429.0,
+      "non_nationaux": 2439.0,
+      "nombre_total": 91868.0
+    },
+    {
+      "categorie_code": "YH",
+      "personnel": "Extérieur",
+      "nationaux": 665.0,
+      "non_nationaux": 178.0,
+      "nombre_total": 843.0
+    },
+    {
+      "categorie_code": "YB",
+      "personnel": "Interne",
+      "nationaux": 49516.0,
+      "non_nationaux": 3384.0,
+      "nombre_total": 52900.0
+    },
+    {
+      "categorie_code": "YD",
+      "personnel": "Interne",
+      "nationaux": 399744.0,
+      "non_nationaux": 22002.0,
+      "nombre_total": 421746.0
+    },
+    {
+      "categorie_code": "YF",
+      "personnel": "Interne",
+      "nationaux": 540821.0,
+      "non_nationaux": 34731.0,
+      "nombre_total": 575552.0
+    },
+    {
+      "categorie_code": "YN",
+      "personnel": "Extérieur",
+      "nationaux": 19729.0,
+      "non_nationaux": 643.0,
+      "nombre_total": 20372.0
+    },
+    {
+      "categorie_code": "YG",
+      "personnel": "Interne",
+      "nationaux": 101349.0,
+      "non_nationaux": 2642.0,
+      "nombre_total": 103991.0
+    }
+  ],
+  "comparaisons": [
+    {
+      "categorie": "YM",
+      "personnel": "Extérieur",
+      "groupe": "nationaux",
+      "cellules": [
+        "C42",
+        "D42"
+      ],
+      "centrale": 69700.0,
+      "slayer": 69700.0,
+      "ecart_slayer_moins_centrale": 0.0,
+      "somme_categories_detail": 89429.0,
+      "saisonniers_declares": 19729.0,
+      "permanents_reconstitues": 69700.0,
+      "concordance": true
+    },
+    {
+      "categorie": "YM",
+      "personnel": "Extérieur",
+      "groupe": "non_nationaux",
+      "cellules": [
+        "E42",
+        "F42",
+        "G42",
+        "H42"
+      ],
+      "centrale": 1796.0,
+      "slayer": 1796.0,
+      "ecart_slayer_moins_centrale": 0.0,
+      "somme_categories_detail": 2439.0,
+      "saisonniers_declares": 643.0,
+      "permanents_reconstitues": 1796.0,
+      "concordance": true
+    },
+    {
+      "categorie": "YM",
+      "personnel": "Extérieur",
+      "groupe": "nombre_total",
+      "cellules": [
+        "I42"
+      ],
+      "centrale": 71496.0,
+      "slayer": 71496.0,
+      "ecart_slayer_moins_centrale": 0.0,
+      "somme_categories_detail": 91868.0,
+      "saisonniers_declares": 20372.0,
+      "permanents_reconstitues": 71496.0,
+      "concordance": true
+    },
+    {
+      "categorie": "YF",
+      "personnel": "Interne",
+      "groupe": "nationaux",
+      "cellules": [
+        "C15",
+        "D15"
+      ],
+      "centrale": 540821.0,
+      "slayer": 540821.0,
+      "ecart_slayer_moins_centrale": 0.0,
+      "somme_categories_detail": 642170.0,
+      "saisonniers_declares": 101349.0,
+      "permanents_reconstitues": 540821.0,
+      "concordance": true
+    },
+    {
+      "categorie": "YF",
+      "personnel": "Interne",
+      "groupe": "non_nationaux",
+      "cellules": [
+        "E15",
+        "F15",
+        "G15",
+        "H15"
+      ],
+      "centrale": 34731.0,
+      "slayer": 34731.0,
+      "ecart_slayer_moins_centrale": 0.0,
+      "somme_categories_detail": 37373.0,
+      "saisonniers_declares": 2642.0,
+      "permanents_reconstitues": 34731.0,
+      "concordance": true
+    },
+    {
+      "categorie": "YF",
+      "personnel": "Interne",
+      "groupe": "nombre_total",
+      "cellules": [
+        "I15"
+      ],
+      "centrale": 575552.0,
+      "slayer": 575552.0,
+      "ecart_slayer_moins_centrale": 0.0,
+      "somme_categories_detail": 679543.0,
+      "saisonniers_declares": 103991.0,
+      "permanents_reconstitues": 575552.0,
+      "concordance": true
+    }
+  ]
+}

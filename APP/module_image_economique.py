@@ -18,6 +18,7 @@ from openpyxl.utils import column_index_from_string
 
 import module_centrale_bilan_web as centrale
 from population_entreprises import CODE_ACTIVITE_NON_RENSEIGNEE, preparer_population
+from declarations_comptables import resultats_declares_sql
 
 
 APP_DIR = Path(__file__).resolve().parent
@@ -100,6 +101,11 @@ def mont(value):
             amount = f"{value / divisor:,.2f}".rstrip("0").rstrip(".")
             return f"{amount.replace(',', ' ').replace('.', ',')} {unit}"
     return sepm(value)
+
+
+def montant_disponible(value):
+    nombre = pd.to_numeric(value, errors="coerce")
+    return "N/A" if pd.isna(nombre) else mont(nombre)
 
 
 def majmin(text):
@@ -226,7 +232,7 @@ def load_enterprises_from_duckdb(database_path: str, niveau: str) -> pd.DataFram
     value = numeric_expr("r.MNT_NET_EXO")
     eff_value = numeric_expr("ext.TOT_EFECT_EXT")
     query = f"""
-        WITH resultat_vars AS (
+        WITH rn_source AS ({resultats_declares_sql()}), resultat_vars AS (
             SELECT
                 r.GREF_REGCOM,
                 SUM(CASE WHEN r.REF_LIG = 'XB' THEN {value} ELSE 0 END) AS XB,
@@ -272,12 +278,12 @@ def load_enterprises_from_duckdb(database_path: str, niveau: str) -> pd.DataFram
             COALESCE(rv.XB, 0) + COALESCE(rv.KA, 0) + COALESCE(rv.KB, 0) AS Chiffre_Affaire,
             COALESCE(rv.XC, 0) + COALESCE(rv.VA, 0) + COALESCE(rv.KX, 0)
                 - (COALESCE(rv.JA, 0) + COALESCE(rv.JB, 0) + COALESCE(rv.JD, 0) + COALESCE(rv.JE, 0) + COALESCE(rv.JF, 0)) AS Valeur_Ajoutee,
-            COALESCE(rv.XI, 0) + COALESCE(rv.VA, 0) + COALESCE(rv.VB, 0) - COALESCE(rv.VC, 0) - COALESCE(rv.JG, 0) + COALESCE(rv.KX, 0)
-                - (COALESCE(rv.JA, 0) + COALESCE(rv.JB, 0) + COALESCE(rv.JD, 0) + COALESCE(rv.JF, 0) + COALESCE(rv.JC, 0) + COALESCE(rv.JE, 0)) AS Resultat,
+            rn.resultat_net AS Resultat,
             COALESCE(ef.Effectif, 0) AS Effectif
         FROM entreprise e
         {joins}
         LEFT JOIN resultat_vars rv ON e.GREF_REGCOM = rv.GREF_REGCOM
+        LEFT JOIN rn_source rn ON e.GREF_REGCOM = rn.identifiant
         LEFT JOIN effectifs ef ON e.GREF_REGCOM = ef.GREF_REGCOM
         WHERE {unit_expr} IS NOT NULL
           AND e.COD_SECT_ACTI <> '{CODE_ACTIVITE_NON_RENSEIGNEE}'
@@ -342,7 +348,7 @@ def build_geo_table(entd, city_order: list[str]):
         "Nombre d'entreprises": ("Ville_geo", "size"),
         "Effectif Salarié": ("Effectif", "sum"),
         "CA HT": ("Chiffre_Affaire", "sum"),
-        "Résultat net": ("Resultat", "sum"),
+        "Résultat net": ("Resultat", lambda valeurs: valeurs.sum(min_count=1)),
     })
     geo = geo.reindex(city_order, fill_value=0).reset_index(names="Localité")
     total_row = pd.DataFrame([{
@@ -350,7 +356,7 @@ def build_geo_table(entd, city_order: list[str]):
         "Nombre d'entreprises": int(len(entd)),
         "Effectif Salarié": entd["Effectif"].sum(),
         "CA HT": entd["Chiffre_Affaire"].sum(),
-        "Résultat net": entd["Resultat"].sum(),
+        "Résultat net": entd["Resultat"].sum(min_count=1),
     }])
     return pd.concat([geo, total_row], ignore_index=True)
 
@@ -361,7 +367,7 @@ def build_size_table(entd):
         "Effectif Salarié": ("Effectif", "sum"),
         "CA HT": ("Chiffre_Affaire", "sum"),
         "VA HT": ("Valeur_Ajoutee", "sum"),
-        "Résultat Net": ("Resultat", "sum"),
+        "Résultat Net": ("Resultat", lambda valeurs: valeurs.sum(min_count=1)),
     })
     size = size.reindex(SIZE_LABELS, fill_value=0)
     rows = []
@@ -382,7 +388,7 @@ def build_size_table(entd):
         "Effectif Salarié": entd["Effectif"].sum(),
         "CA HT": entd["Chiffre_Affaire"].sum(),
         "VA HT": entd["Valeur_Ajoutee"].sum(),
-        "Résultat Net": entd["Resultat"].sum(),
+        "Résultat Net": entd["Resultat"].sum(min_count=1),
     })
     return pd.DataFrame(rows)
 
@@ -390,28 +396,32 @@ def build_size_table(entd):
 def adjust_analyse_tables(geo_table, size_table, source_totals):
     geo_table = geo_table.copy()
     size_table = size_table.copy()
-    base_effectif = zero_if_missing(size_table.loc[size_table["Taille"] == "TOTAL", "Effectif Salarié"].iloc[0])
-    base_ca = zero_if_missing(size_table.loc[size_table["Taille"] == "TOTAL", "CA HT"].iloc[0])
-    base_va = zero_if_missing(size_table.loc[size_table["Taille"] == "TOTAL", "VA HT"].iloc[0])
-    base_resultat = zero_if_missing(size_table.loc[size_table["Taille"] == "TOTAL", "Résultat Net"].iloc[0])
-    delta_effectif = source_totals["effectif"] - base_effectif
-    delta_ca = source_totals["ca"] - base_ca
-    delta_va = source_totals["va"] - base_va
-    delta_resultat = source_totals["resultat"] - base_resultat
-    geo_table.loc[geo_table["Localité"] == "ABIDJAN", "Effectif Salarié"] += delta_effectif
-    geo_table.loc[geo_table["Localité"] == "ABIDJAN", "CA HT"] += delta_ca
-    geo_table.loc[geo_table["Localité"] == "ABIDJAN", "Résultat net"] += delta_resultat
-    geo_table.loc[geo_table["Localité"] == "TOTAL", "Effectif Salarié"] = source_totals["effectif"]
-    geo_table.loc[geo_table["Localité"] == "TOTAL", "CA HT"] = source_totals["ca"]
-    geo_table.loc[geo_table["Localité"] == "TOTAL", "Résultat net"] = source_totals["resultat"]
-    size_table.loc[size_table["Taille"] == "GE", "Effectif Salarié"] += delta_effectif
-    size_table.loc[size_table["Taille"] == "GE", "CA HT"] += delta_ca
-    size_table.loc[size_table["Taille"] == "GE", "VA HT"] += delta_va
-    size_table.loc[size_table["Taille"] == "GE", "Résultat Net"] += delta_resultat
-    size_table.loc[size_table["Taille"] == "TOTAL", "Effectif Salarié"] = source_totals["effectif"]
-    size_table.loc[size_table["Taille"] == "TOTAL", "CA HT"] = source_totals["ca"]
-    size_table.loc[size_table["Taille"] == "TOTAL", "VA HT"] = source_totals["va"]
-    size_table.loc[size_table["Taille"] == "TOTAL", "Résultat Net"] = source_totals["resultat"]
+    indicateurs = [
+        ("effectif", "Effectif Salarié", "Effectif Salarié"),
+        ("ca", "CA HT", "CA HT"),
+        ("va", None, "VA HT"),
+        ("resultat", "Résultat net", "Résultat Net"),
+    ]
+    for cle, colonne_geo, colonne_taille in indicateurs:
+        total = pd.to_numeric(source_totals[cle], errors="coerce")
+        if pd.isna(total):
+            size_table[colonne_taille] = float("nan")
+            if colonne_geo:
+                geo_table[colonne_geo] = float("nan")
+            continue
+        base = size_table.loc[size_table["Taille"] == "TOTAL", colonne_taille].iloc[0]
+        base = pd.to_numeric(base, errors="coerce")
+        delta = total - (0 if pd.isna(base) else base)
+        for table, colonne, categorie, cible in [
+            (size_table, colonne_taille, "Taille", "GE"),
+            (geo_table, colonne_geo, "Localité", "ABIDJAN"),
+        ]:
+            if colonne is None:
+                continue
+            if delta != 0:
+                masque = table[categorie] == cible
+                table.loc[masque, colonne] = table.loc[masque, colonne].fillna(0) + delta
+            table.loc[table[categorie] == "TOTAL", colonne] = total
     return geo_table, size_table
 
 
@@ -455,20 +465,24 @@ def populate_bilan_sheet(ws, source_ws, label, exercice):
     )
     append_text(ws, "A1", f"Le besoin en fonds de roulement ressort à {mont(values[2] - values[3])} FCFA. ")
     append_text(ws, "A1", f"Le coefficient d'endettement est estimé à {safe_pct(values[4], values[5], 2)}%.")
+    resultat = pd.to_numeric(ws["L129"].value, errors="coerce")
+    resultat = None if pd.isna(resultat) else float(resultat)
     bilan_totals = (
-        zero_if_missing(ws["L95"].value),
-        zero_if_missing(ws["L109"].value),
-        zero_if_missing(ws["L111"].value),
-        zero_if_missing(ws["L129"].value),
+        pd.to_numeric(ws["L95"].value, errors="coerce"),
+        pd.to_numeric(ws["L109"].value, errors="coerce"),
+        pd.to_numeric(ws["L111"].value, errors="coerce"),
+        resultat,
         ws["J139"].value,
         ws["J141"].value,
         ws["J167"].value,
         zero_if_missing(ws["J169"].value),
     )
     ws["A83"] = (
-        f"En {exercice}, le chiffre d'affaires de l'activité {label} s'établit à {mont(bilan_totals[0])} FCFA. "
-        f"L'excédent brut d'exploitation est de {mont(bilan_totals[2])} FCFA et le résultat net de {mont(bilan_totals[3])} FCFA."
+        f"En {exercice}, le chiffre d'affaires de l'activité {label} s'établit à {montant_disponible(bilan_totals[0])} FCFA. "
+        f"L'excédent brut d'exploitation est de {montant_disponible(bilan_totals[2])} FCFA. "
     )
+    append_text(ws, "A83", "Le résultat net est indisponible (N/A)." if resultat is None
+                else f"Le résultat net est de {mont(resultat)} FCFA.")
     tft_comments = []
     for metric, value in zip(
         ("La trésorerie nette initiale", "La capacité d'autofinancement", "Le flux de trésorerie net"),
@@ -513,6 +527,10 @@ def populate_ratio_sheet(ws, source_ws, label, exercice):
 def populate_analyse_sheet(ws, label, legal_table, geo_table, size_table, source_totals, exercice):
     write_rows_to_columns(ws, 10, ["C", "E", "G", "I"], legal_table[["Grandes Entreprises", "Petites Entreprises", "P.M.E.", "Total"]].values.tolist())
     geo_table, size_table = adjust_analyse_tables(geo_table, size_table, source_totals)
+    for table, colonnes in ((geo_table, ("Effectif Salarié", "CA HT", "Résultat net")),
+                            (size_table, ("Effectif Salarié", "CA HT", "VA HT", "Résultat Net"))):
+        for colonne in colonnes:
+            table[colonne] = table[colonne].astype(object).where(table[colonne].notna(), "N/A")
     geo_columns = ["Localité", "Nombre d'entreprises", "Effectif Salarié", "CA HT", "Résultat net"]
     clear_range(ws, 25, 39, "A", "G")
     named_cities = geo_table.loc[~geo_table["Localité"].isin(["AUTRES", "TOTAL"])]
@@ -545,10 +563,16 @@ def populate_analyse_sheet(ws, label, legal_table, geo_table, size_table, source
     else:
         top_city = geo_ranked.iloc[0]
         ws["A41"] = f"La localité qui regroupe le plus d'entreprises renseignées est {top_city['Localité']}."
-    append_text(ws, "A41", f" Le résultat net agrégé est de {mont(source_totals['resultat'])} FCFA.")
+    if pd.isna(pd.to_numeric(source_totals["resultat"], errors="coerce")):
+        append_text(ws, "A41", " Le résultat net agrégé est indisponible (N/A).")
+    else:
+        append_text(ws, "A41", f" Le résultat net agrégé est de {mont(source_totals['resultat'])} FCFA.")
     size_detail = size_table.loc[size_table["Taille"] != "TOTAL"]
     present_sizes = size_detail.loc[size_detail["Nombre d'entreprises"].gt(0)]
-    if source_totals["va"] < 0:
+    va_source = pd.to_numeric(source_totals["va"], errors="coerce")
+    if pd.isna(va_source):
+        ws["A54"] = "La valeur ajoutée agrégée est indisponible (N/A)."
+    elif va_source < 0:
         ws["A54"] = f"La valeur ajoutée agrégée est négative et s'élève à {mont(source_totals['va'])} FCFA."
         if not present_sizes.empty:
             contributions = [

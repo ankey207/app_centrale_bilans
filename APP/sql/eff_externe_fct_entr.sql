@@ -1,12 +1,10 @@
 select b.COD_CAT,b.M_nat,b.F_nat,b.M_autre_reg,b.F_autre_reg,b.M_hors_reg,b.F_hors_reg,b.total_eff_ext,
 b.fact_M,b.fact_F from ligne_cat_prof as l inner join 
-(SELECT externe.COD_CAT,sum(try_convert(float,ltrim(rtrim(replace(replace(externe.EFECT_NAT_M_EXT,' ',''),' ',''))))) as M_nat,sum(try_convert(float,ltrim(rtrim(replace(replace(externe.EFECT_NAT_F_EXT,' ',''),' ',''))))) as F_nat,
-sum(try_convert(float,ltrim(rtrim(replace(replace(externe.EFECT_UEMOA_M_EXT,' ',''),' ',''))))) as M_autre_reg,sum(try_convert(float,ltrim(rtrim(replace(replace(externe.EFECT_UEMOA_F_EXT,' ',''),' ',''))))) as F_autre_reg
-,sum(try_convert(float,ltrim(rtrim(replace(replace(externe.EFECT_HORS_UEMOA_M_EXT,' ',''),' ',''))))) as M_hors_reg ,sum(try_convert(float,ltrim(rtrim(replace(replace(externe.EFECT_HORS_UEMOA_F_EXT,' ',''),' ',''))))) as F_hors_reg,
-(sum(try_convert(float,ltrim(rtrim(replace(replace(externe.EFECT_NAT_M_EXT,' ',''),' ','')))))+sum(try_convert(float,ltrim(rtrim(replace(replace(externe.EFECT_NAT_F_EXT,' ',''),' ','')))))+
-sum(try_convert(float,ltrim(rtrim(replace(replace(externe.EFECT_UEMOA_M_EXT,' ',''),' ','')))))+sum(try_convert(float,ltrim(rtrim(replace(replace(externe.EFECT_UEMOA_F_EXT,' ',''),' ','')))))
-+sum(try_convert(float,ltrim(rtrim(replace(replace(externe.EFECT_HORS_UEMOA_M_EXT,' ',''),' ','')))))+sum(try_convert(float,ltrim(rtrim(replace(replace(externe.EFECT_HORS_UEMOA_F_EXT,' ',''),' ','')))))) as total_eff_ext,
-sum(try_convert(float,ltrim(rtrim(replace(replace(externe.FACT_M,' ',''),' ',''))))) as fact_M,sum(try_convert(float,ltrim(rtrim(replace(replace(externe.FACT_F,' ',''),' ',''))))) as fact_F
+(SELECT externe.COD_CAT,sum({{nombre:externe.EFECT_NAT_M_EXT}}) as M_nat,sum({{nombre:externe.EFECT_NAT_F_EXT}}) as F_nat,
+sum({{nombre:externe.EFECT_UEMOA_M_EXT}}) as M_autre_reg,sum({{nombre:externe.EFECT_UEMOA_F_EXT}}) as F_autre_reg
+,sum({{nombre:externe.EFECT_HORS_UEMOA_M_EXT}}) as M_hors_reg ,sum({{nombre:externe.EFECT_HORS_UEMOA_F_EXT}}) as F_hors_reg,
+sum({{nombre:externe.TOT_EFECT_EXT}}) as total_eff_ext,
+sum({{nombre:externe.FACT_M}}) as fact_M,sum({{nombre:externe.FACT_F}}) as fact_F
 FROM (select distinct effectif_externe_facture.GREF_REGCOM,effectif_externe_facture.AN_EXO,effectif_externe_facture.COD_CAT,effectif_externe_facture.EFECT_HORS_UEMOA_F_EXT
 ,effectif_externe_facture.EFECT_HORS_UEMOA_M_EXT,effectif_externe_facture.EFECT_NAT_F_EXT,effectif_externe_facture.EFECT_NAT_M_EXT
 ,effectif_externe_facture.EFECT_UEMOA_F_EXT,effectif_externe_facture.EFECT_UEMOA_M_EXT

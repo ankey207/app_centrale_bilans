@@ -11,6 +11,7 @@ from __future__ import annotations
 import gc
 import hashlib
 import os
+import re
 import threading
 from contextlib import contextmanager
 from pathlib import Path
@@ -121,6 +122,11 @@ def _read_sql_script(script_path: Path) -> str:
 
 
 def _prepare_query(query: str, replace: list | None = None) -> str:
+    from declarations_comptables import nombre_sql
+    query = re.sub(r"\{\{nombre:([A-Za-z_][A-Za-z0-9_.]*)\}\}", lambda m: nombre_sql(m.group(1)), query)
+    if "{{contributions_ca_rn}}" in query:
+        from declarations_comptables import contributions_ca_rn_sql
+        query = query.replace("{{contributions_ca_rn}}", contributions_ca_rn_sql())
     if replace:
         search_value = "" if replace[0] is None else str(replace[0])
         replacement_value = "" if replace[1] is None else str(replace[1])

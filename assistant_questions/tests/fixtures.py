@@ -1,0 +1,67 @@
+"""Liasses synthétiques, sans accès aux données réelles ni au modèle de langage."""
+
+from pathlib import Path
+import sys
+
+import duckdb
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import configurer_slayer as connaissances
+
+
+SCHEMA = {
+    "entreprise": "GREF_REGCOM SYS_PRAT NOM_ENT SIGLE_ENT VILLE_ENT CTROL_ENT COD_FRM_JUR COD_REGIM_FISC COD_PAYS PRE_AN_EXO NBR_ETS_PAYS NBR_ETS_HPAYS COD_CLS_ACTI COD_SECT_ACTI LIB_ACTI",
+    "actif": "GREF_REGCOM REF_LIG MNT_NET_EXO MNT_BRUT_EXO MNT_AMORT_DEPR_EXO MNT_NET_EXO_PRE CODE_NOTE COD_SYST",
+    "passif": "GREF_REGCOM REF_LIG MNT_NET_EXO MNT_NET_EXO_PRE CODE_NOTE COD_SYST",
+    "resultat": "GREF_REGCOM REF_LIG MNT_NET_EXO MNT_NET_EXO_PRE CODE_NOTE COD_SYST",
+    "tft": "GREF_REGCOM REF_LIG MNT_EXO MNT_EXO_PRE CODE_NOTE COD_SYST",
+    "effectif_interne_salaire": "GREF_REGCOM COD_CAT TOT_EFECT_INT TOT_SAL EFECT_NAT_M_INT EFECT_NAT_F_INT EFECT_UEMOA_M_INT EFECT_UEMOA_F_INT EFECT_HORS_UEMOA_M_INT EFECT_HORS_UEMOA_F_INT SAL_NAT_M SAL_NAT_F SAL_UEMOA_M SAL_UEMOA_F SAL_HORS_UEMOA_M SAL_HORS_UEMOA_F",
+    "effectif_externe_facture": "GREF_REGCOM COD_CAT TOT_EFECT_EXT EFECT_NAT_M_EXT EFECT_NAT_F_EXT EFECT_UEMOA_M_EXT EFECT_UEMOA_F_EXT EFECT_HORS_UEMOA_M_EXT EFECT_HORS_UEMOA_F_EXT FACT_M FACT_F",
+    "note_13": "GREF_REGCOM REF_LIG RAISON_SOCIALE COD_PAYS NBRE_PART MNT_TOT_PART NAT_ACT_PART PAYS_RESIDENCE",
+    "pays": "COD_PAYS LIB_PAYS",
+    "activites": "COD_CLS_ACTI LIB_CLS_ACTI COD_SECT_ACTI",
+    "secteur_activite": "COD_SECT_ACTI LIB_SECT_ACTI COD_SDIV_ACTI",
+    "sous_division_activite": "COD_SDIV_ACTI LIB_SDIV_ACTI COD_DIV_ACTI",
+    "comp_charges": "GREF_REGCOM NO_CPTE MNT_CHRG_EXO MNT_CHRG_EXO_PRE",
+    "ligne_comp_charges": "NO_CPTE LIB_CHRG CONSO_INTER",
+    "note_28": "GREF_REGCOM REF_LIG PROV_DEB_EXO AUG_EXPL AUG_FINAN AUG_HAO DIM_EXPL DIM_FINAN DIM_HAO PROV_FIN_EXO",
+    "note_03c_t3": "GREF_REGCOM REF_LIG MNT_AMORT_DEB_EXO AUG_DOTA_EXO DIM_AMORT_ELT_SORTI DIM_REPRISE_AMORT DIM_VIRE_POST AMORT_TOT",
+}
+
+
+def base_test(chemin=":memory:"):
+    con = duckdb.connect(str(chemin))
+    for table, champs in SCHEMA.items():
+        con.execute(f"CREATE TABLE {table} (" + ", ".join(f'"{c}" VARCHAR' for c in champs.split()) + ")")
+    inserer(con, "activites", COD_CLS_ACTI="A01010101", LIB_CLS_ACTI="Classe test", COD_SECT_ACTI="A010101")
+    inserer(con, "secteur_activite", COD_SECT_ACTI="A010101", LIB_SECT_ACTI="Activité test", COD_SDIV_ACTI="A0101")
+    inserer(con, "sous_division_activite", COD_SDIV_ACTI="A0101", LIB_SDIV_ACTI="Groupe test", COD_DIV_ACTI="A01")
+    return con
+
+
+def inserer(con, table, **champs):
+    colonnes = ", ".join(f'"{c}"' for c in champs)
+    marques = ", ".join("?" for _ in champs)
+    con.execute(f"INSERT INTO {table} ({colonnes}) VALUES ({marques})",
+                [str(v) if v is not None else None for v in champs.values()])
+
+
+def entreprise(con, identifiant, systeme="NORMAL", nom=None):
+    inserer(con, "entreprise", GREF_REGCOM=identifiant, SYS_PRAT=systeme,
+            NOM_ENT=nom or identifiant, COD_CLS_ACTI="A01010101", COD_SECT_ACTI="A010101")
+
+
+def postes(con, identifiant, table, **montants):
+    champ = "MNT_EXO" if table == "tft" else "MNT_NET_EXO"
+    for code, montant in montants.items():
+        inserer(con, table, GREF_REGCOM=identifiant, REF_LIG=code, **{champ: montant})
+
+
+def effectif(con, identifiant, nombre):
+    inserer(con, "effectif_externe_facture", GREF_REGCOM=identifiant,
+            COD_CAT="YO", TOT_EFECT_EXT=nombre)
+
+
+def indicateurs(con, identifiant):
+    cur = con.execute("SELECT * FROM (" + connaissances.modele_indicateurs().sql + ") WHERE identifiant = ?", [identifiant])
+    return dict(zip([c[0] for c in cur.description], cur.fetchone()))

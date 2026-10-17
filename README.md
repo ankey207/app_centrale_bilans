@@ -134,7 +134,20 @@ de population retenues pour l'application :
 | CAF / immobilisations nettes | Convention conservée : `FA / (AZ + GA)`, en % ; CAF issue du TFT NORMAL |
 | Rémunération du capital | `-FN / (CA + HA)`, en % ; FN est le décaissement de dividendes du TFT NORMAL |
 | Productivité par salarié | NORMAL uniquement : `XC / YO / 1 000 000`, en millions de FCFA ; XC observé et effectif positif requis |
-| Répartition du résultat net | Un RN par entreprise : XI pour NORMAL ; HB déclaré au bilan pour SMT, puis reconstitution avec variations et amortissements si HB est absent et les recettes disponibles |
+| Résultat net des synthèses, répartitions et ratios de rentabilité | Table `resultat` exclusivement : XI pour NORMAL, KZC pour SMT, sans reconstitution. Poste absent ou inexploitable : N/A ; zéro déclaré conservé |
+| Effectifs et salaires | Totaux déclarés : YE interne, YL extérieur, YO général ; TOT_EFECT_INT / TOT_EFECT_EXT et TOT_SAL. YF et YM ne sont pas ajustés depuis les autres catégories |
+| Bilan | Totaux et sous-totaux déclarés conservés ; seules les fusions NORMAL/SMT nécessaires à la présentation sont appliquées |
+
+Les conversions numériques, fusions du bilan et règles de résultat net sont
+partagées avec le chat dans `APP/declarations_comptables.py`. Les contradictions
+entre totaux et composants sont signalées dans les interfaces sans redressement
+automatique. Le contrôle central concerne le jeu de données complet, même si
+la production porte sur une sélection. Il ne modifie ni la base ni les maquettes.
+
+Pour les salariés permanents internes, utiliser **YF** : nationaux = hommes +
+femmes nationaux ; non nationaux = UEMOA + hors UEMOA, hommes et femmes.
+Les permanents extérieurs **YM** sont présentés séparément. La feuille
+`RepartitionCa` retient les CA **≥ 0** ; le CA global inclut les CA négatifs déclarés.
 
 Le TFT concerne le système NORMAL. Une activité sans entreprise NORMAL peut
 donc légitimement avoir un TFT vide. Les ratios dépendant de la CAF ou des
@@ -249,6 +262,17 @@ classeurs de test sont créés en mémoire ou dans des dossiers temporaires.
 Dernière validation des corrections, le **12 octobre 2026** : **78 tests
 réussis**, **53 scripts SQL exécutés sans erreur** sur la base 2024, avec
 contrôle d'une synthèse enregistrée et d'images économiques réelles.
+
+Validation de la concordance avec le chat, le **15 octobre 2026** : **102 tests
+centrale et 42 tests assistant réussis**, 37 comparaisons d'indicateurs et 6
+ventilations des permanents concordantes. Voir le
+[rapport des corrections](assistant_questions/diagnostics/rapport_corrections.md).
+
+Dernière validation du RN, le **16 octobre 2026** : **table `resultat`
+exclusivement, XI pour NORMAL et KZC pour SMT, sans reconstitution**.
+**109 tests centrale et 47 tests assistant réussis**,
+avec 37 comparaisons d'indicateurs et 6 ventilations concordantes sur la base
+actuelle. Voir le [rapport RN actualisé](assistant_questions/diagnostics/rapport_rn_kzc.md).
 
 Pour un nouvel exercice ou une nouvelle maquette, vérifier aussi un échantillon
 de classeurs : feuilles attendues, totaux, unités, populations, N/A, tranches

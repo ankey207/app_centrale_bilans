@@ -1,0 +1,162 @@
+{
+  "bilans": {
+    "AI_vs_detail_corporel": {
+      "entreprises_en_ecart": 2,
+      "ecart_declare_moins_detail": 756443.0
+    },
+    "BG_vs_detail_creances": {
+      "entreprises_en_ecart": 2,
+      "ecart_declare_moins_detail": 4772229.0
+    },
+    "BK_vs_sous_totaux": {
+      "entreprises_en_ecart": 3,
+      "ecart_declare_moins_detail": 310935751.0
+    },
+    "AZ_vs_sous_totaux": {
+      "entreprises_en_ecart": 0,
+      "ecart_declare_moins_detail": 0.0
+    },
+    "BZ_vs_sous_totaux": {
+      "entreprises_en_ecart": 0,
+      "ecart_declare_moins_detail": 0.0
+    }
+  },
+  "resultat_net": [
+    {
+      "systeme_comptable": "NORMAL",
+      "bilan_smt": "HB absent",
+      "recettes_smt": "KX absent",
+      "entreprises_en_ecart": 0,
+      "ecart_chat_moins_ancienne_formule": 0.0
+    },
+    {
+      "systeme_comptable": "SMT",
+      "bilan_smt": "HB absent",
+      "recettes_smt": "KX absent",
+      "entreprises_en_ecart": 0,
+      "ecart_chat_moins_ancienne_formule": 0.0
+    },
+    {
+      "systeme_comptable": "SMT",
+      "bilan_smt": "HB absent",
+      "recettes_smt": "KX disponible",
+      "entreprises_en_ecart": 0,
+      "ecart_chat_moins_ancienne_formule": 0.0
+    },
+    {
+      "systeme_comptable": "SMT",
+      "bilan_smt": "HB disponible",
+      "recettes_smt": "KX absent",
+      "entreprises_en_ecart": 16,
+      "ecart_chat_moins_ancienne_formule": 46021364.0
+    },
+    {
+      "systeme_comptable": "SMT",
+      "bilan_smt": "HB disponible",
+      "recettes_smt": "KX disponible",
+      "entreprises_en_ecart": 2447,
+      "ecart_chat_moins_ancienne_formule": -4591874291.747101
+    }
+  ],
+  "totaux_rn": {
+    "rn_ancienne_formule": 3697811161178.3823,
+    "rn_slayer": 3693265308250.6333
+  },
+  "effectifs": {
+    "effectif_interne": {
+      "declare": 679543.0,
+      "detail": 675950.0,
+      "ecart": 3593.0,
+      "entreprises_en_ecart": 484,
+      "detail_origines_sexes": 675950.0,
+      "ecart_detail_et_origines": 0.0,
+      "entreprises_detail_origines_en_ecart": 0
+    },
+    "effectif_exterieur": {
+      "declare": 91868.0,
+      "detail": 84686.0,
+      "ecart": 7182.0,
+      "entreprises_en_ecart": 598,
+      "detail_origines_sexes": 84686.0,
+      "ecart_detail_et_origines": 0.0,
+      "entreprises_detail_origines_en_ecart": 0
+    },
+    "masse_salariale": {
+      "declare": 2569076384325.1685,
+      "detail": 2565848225801.1685,
+      "ecart": 3228158523.999997,
+      "entreprises_en_ecart": 167,
+      "detail_origines_sexes": 2565218881869.1685,
+      "ecart_detail_et_origines": 629343932.0000017,
+      "entreprises_detail_origines_en_ecart": 100
+    }
+  },
+  "effectif_total": {
+    "yo": 771411.0,
+    "ye_plus_yl": 771411.0
+  },
+  "chiffres_affaires_negatifs": {
+    "entreprises_ca_negatif": 15,
+    "ca_negatif": -1508584856.0,
+    "ca_repartition": 43177205058340.48
+  },
+  "conversions": {
+    "actif": {
+      "montants_differents": 0
+    },
+    "passif": {
+      "montants_differents": 0
+    },
+    "resultat": {
+      "montants_differents": 0
+    },
+    "tft": {
+      "montants_differents": 0
+    }
+  },
+  "modeles_sql_differents_du_code": [],
+  "controles_explications": [
+    {
+      "controle": "Écart du total bilan expliqué par AI, BG et BK",
+      "observe": 316464423.0,
+      "explique": 316464423.0,
+      "reussi": true
+    },
+    {
+      "controle": "Ancienne formule RN égale au CompteResultat",
+      "observe": 3697811161178.3804,
+      "explique": 3697811161178.3823,
+      "reussi": true
+    },
+    {
+      "controle": "Écart RN expliqué par le traitement des SMT",
+      "observe": -4545852927.74707,
+      "explique": -4545852927.747101,
+      "reussi": true
+    },
+    {
+      "controle": "Écart effectif total expliqué par YE et YL",
+      "observe": 10775.0,
+      "explique": 10775.0,
+      "reussi": true
+    },
+    {
+      "controle": "Masse salariale centrale égale aux catégories et origines détaillées",
+      "observe": 2565218881869.168,
+      "explique": 2565218881869.1685,
+      "reussi": true
+    },
+    {
+      "controle": "Écart salarial expliqué par les totaux et le détail des origines",
+      "observe": 3857502456.0,
+      "explique": 3857502455.999999,
+      "reussi": true
+    },
+    {
+      "controle": "CA négatif explique l'écart de périmètre de RepartitionCa",
+      "observe": 1508584856.0,
+      "explique": 1508584856.0,
+      "reussi": true
+    }
+  ]
+}

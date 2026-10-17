@@ -20,3 +20,7 @@ data/exercice_*/
 *.log
 .DS_Store
 Thumbs.db
+
+# Assistant questions : secrets et donnees generees
+.env
+assistant_questions/slayer_data/

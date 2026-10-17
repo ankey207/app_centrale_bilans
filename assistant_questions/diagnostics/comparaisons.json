@@ -1,0 +1,372 @@
+[
+  {
+    "cas": "Chiffre d'affaires",
+    "feuille": "CompteResultat",
+    "cellule": "F14",
+    "indicateur": "chiffre_affaires",
+    "centrale": 43175696473484.46,
+    "slayer": 43175696473484.48,
+    "ecart_slayer_moins_centrale": 0.015625,
+    "concordance": true
+  },
+  {
+    "cas": "Valeur ajoutée",
+    "feuille": "CompteResultat",
+    "cellule": "F28",
+    "indicateur": "valeur_ajoutee",
+    "centrale": 10191929208807.422,
+    "slayer": 10191929208807.426,
+    "ecart_slayer_moins_centrale": 0.00390625,
+    "concordance": true
+  },
+  {
+    "cas": "EBE",
+    "feuille": "CompteResultat",
+    "cellule": "F30",
+    "indicateur": "excedent_brut_exploitation",
+    "centrale": 6855768518819.121,
+    "slayer": 6855768518819.121,
+    "ecart_slayer_moins_centrale": 0.0,
+    "concordance": true
+  },
+  {
+    "cas": "Résultat net",
+    "feuille": "CompteResultat",
+    "cellule": "F48",
+    "indicateur": "resultat_net",
+    "centrale": 3697811161178.3804,
+    "slayer": 3693265308250.6333,
+    "ecart_slayer_moins_centrale": -4545852927.74707,
+    "concordance": false
+  },
+  {
+    "cas": "Immobilisations incorporelles",
+    "feuille": "Bilan",
+    "cellule": "D7",
+    "indicateur": "immobilisations_incorporelles",
+    "centrale": 2752598614565.0,
+    "slayer": 2752598614565.0,
+    "ecart_slayer_moins_centrale": 0.0,
+    "concordance": true
+  },
+  {
+    "cas": "Immobilisations corporelles",
+    "feuille": "Bilan",
+    "cellule": "D12",
+    "indicateur": "immobilisations_corporelles",
+    "centrale": 18438204249928.0,
+    "slayer": 18438205006371.0,
+    "ecart_slayer_moins_centrale": 756443.0,
+    "concordance": false
+  },
+  {
+    "cas": "Immobilisations financières",
+    "feuille": "Bilan",
+    "cellule": "D19",
+    "indicateur": "immobilisations_financieres",
+    "centrale": 5057562135969.0,
+    "slayer": 5057562135969.0,
+    "ecart_slayer_moins_centrale": 0.0,
+    "concordance": true
+  },
+  {
+    "cas": "Actif immobilisé",
+    "feuille": "Bilan",
+    "cellule": "D22",
+    "indicateur": "actif_immobilise",
+    "centrale": 27046363981932.0,
+    "slayer": 27046364738375.0,
+    "ecart_slayer_moins_centrale": 756443.0,
+    "concordance": false
+  },
+  {
+    "cas": "Actif circulant",
+    "feuille": "Bilan",
+    "cellule": "D29",
+    "indicateur": "actif_circulant",
+    "centrale": 27630604481224.0,
+    "slayer": 27630920189204.0,
+    "ecart_slayer_moins_centrale": 315707980.0,
+    "concordance": false
+  },
+  {
+    "cas": "Trésorerie actif",
+    "feuille": "Bilan",
+    "cellule": "D34",
+    "indicateur": "tresorerie_actif",
+    "centrale": 7130330172400.0,
+    "slayer": 7130330172400.0,
+    "ecart_slayer_moins_centrale": 0.0,
+    "concordance": true
+  },
+  {
+    "cas": "Total bilan actif",
+    "feuille": "Bilan",
+    "cellule": "D36",
+    "indicateur": "total_bilan",
+    "centrale": 61998381813212.0,
+    "slayer": 61998698277635.0,
+    "ecart_slayer_moins_centrale": 316464423.0,
+    "concordance": false
+  },
+  {
+    "cas": "Capital social",
+    "feuille": "Bilan",
+    "cellule": "H7",
+    "indicateur": "capital_social",
+    "centrale": 4392176887471.0,
+    "slayer": 4392176887471.0,
+    "ecart_slayer_moins_centrale": 0.0,
+    "concordance": true
+  },
+  {
+    "cas": "Capitaux propres",
+    "feuille": "Bilan",
+    "cellule": "H17",
+    "indicateur": "capitaux_propres",
+    "centrale": 13391697422599.0,
+    "slayer": 13391697422599.0,
+    "ecart_slayer_moins_centrale": 0.0,
+    "concordance": true
+  },
+  {
+    "cas": "Ressources stables",
+    "feuille": "Bilan",
+    "cellule": "H22",
+    "indicateur": "ressources_stables",
+    "centrale": 26275043584125.0,
+    "slayer": 26275043584125.0,
+    "ecart_slayer_moins_centrale": 0.0,
+    "concordance": true
+  },
+  {
+    "cas": "Total bilan passif",
+    "feuille": "Bilan",
+    "cellule": "H36",
+    "indicateur": "total_passif",
+    "centrale": 61998698277635.0,
+    "slayer": 61998698277635.0,
+    "ecart_slayer_moins_centrale": 0.0,
+    "concordance": true
+  },
+  {
+    "cas": "CAF",
+    "feuille": "TFT",
+    "cellule": "E9",
+    "indicateur": "capacite_autofinancement",
+    "centrale": 3905310485436.755,
+    "slayer": 3905310485436.754,
+    "ecart_slayer_moins_centrale": -0.0009765625,
+    "concordance": true
+  },
+  {
+    "cas": "Flux opérationnels",
+    "feuille": "TFT",
+    "cellule": "E15",
+    "indicateur": "flux_tresorerie_operationnels",
+    "centrale": 4280001566486.1914,
+    "slayer": 4280001566486.194,
+    "ecart_slayer_moins_centrale": 0.00244140625,
+    "concordance": true
+  },
+  {
+    "cas": "Flux investissement",
+    "feuille": "TFT",
+    "cellule": "E22",
+    "indicateur": "flux_tresorerie_investissement",
+    "centrale": -5079078693324.477,
+    "slayer": -5079078693324.477,
+    "ecart_slayer_moins_centrale": 0.0,
+    "concordance": true
+  },
+  {
+    "cas": "Flux financement",
+    "feuille": "TFT",
+    "cellule": "E34",
+    "indicateur": "flux_tresorerie_financement",
+    "centrale": 1029736045056.1057,
+    "slayer": 1029736045056.1057,
+    "ecart_slayer_moins_centrale": 0.0,
+    "concordance": true
+  },
+  {
+    "cas": "Variation trésorerie",
+    "feuille": "TFT",
+    "cellule": "E35",
+    "indicateur": "variation_tresorerie",
+    "centrale": 230658918217.82056,
+    "slayer": 230658918217.821,
+    "ecart_slayer_moins_centrale": 0.000457763671875,
+    "concordance": true
+  },
+  {
+    "cas": "Effectif interne",
+    "feuille": "EffectifSalaire",
+    "cellule": "I14",
+    "indicateur": "effectif_interne",
+    "centrale": 675950.0,
+    "slayer": 679543.0,
+    "ecart_slayer_moins_centrale": 3593.0,
+    "concordance": false
+  },
+  {
+    "cas": "Effectif extérieur",
+    "feuille": "EffectifSalaire",
+    "cellule": "I41",
+    "indicateur": "effectif_exterieur",
+    "centrale": 84686.0,
+    "slayer": 91868.0,
+    "ecart_slayer_moins_centrale": 7182.0,
+    "concordance": false
+  },
+  {
+    "cas": "Effectif total",
+    "feuille": "EffectifSalaire",
+    "cellule": "I44",
+    "indicateur": "effectif_total",
+    "centrale": 760636.0,
+    "slayer": 771411.0,
+    "ecart_slayer_moins_centrale": 10775.0,
+    "concordance": false
+  },
+  {
+    "cas": "Effectif permanent interne",
+    "feuille": "EffectifSalaire",
+    "cellule": "I15",
+    "indicateur": "effectif_permanent",
+    "centrale": 571959.0,
+    "slayer": 575552.0,
+    "ecart_slayer_moins_centrale": 3593.0,
+    "concordance": false
+  },
+  {
+    "cas": "Masse salariale interne",
+    "feuille": "EffectifSalaire",
+    "cellule": "I29",
+    "indicateur": "masse_salariale",
+    "centrale": 2565218881869.168,
+    "slayer": 2569076384325.168,
+    "ecart_slayer_moins_centrale": 3857502456.0,
+    "concordance": false
+  },
+  {
+    "cas": "Somme des activités : chiffre_affaires",
+    "feuille": "CaStockageProduit",
+    "cellule": null,
+    "indicateur": "chiffre_affaires",
+    "centrale": 43175696473484.46,
+    "slayer": 43175696473484.48,
+    "ecart_slayer_moins_centrale": 0.015625,
+    "concordance": true
+  },
+  {
+    "cas": "Somme des activités : valeur_ajoutee",
+    "feuille": "RepartionVA",
+    "cellule": null,
+    "indicateur": "valeur_ajoutee",
+    "centrale": 10191929208807.422,
+    "slayer": 10191929208807.426,
+    "ecart_slayer_moins_centrale": 0.00390625,
+    "concordance": true
+  },
+  {
+    "cas": "Somme des activités : resultat_net",
+    "feuille": "RepartionVA",
+    "cellule": null,
+    "indicateur": "resultat_net",
+    "centrale": 3697811161178.3804,
+    "slayer": 3693265308250.6333,
+    "ecart_slayer_moins_centrale": -4545852927.74707,
+    "concordance": false
+  },
+  {
+    "cas": "Somme des activités : actif_immobilise",
+    "feuille": "StructureBilan",
+    "cellule": null,
+    "indicateur": "actif_immobilise",
+    "centrale": 27046364738375.0,
+    "slayer": 27046364738375.0,
+    "ecart_slayer_moins_centrale": 0.0,
+    "concordance": true
+  },
+  {
+    "cas": "Somme des activités : ressources_stables",
+    "feuille": "StructureBilan",
+    "cellule": null,
+    "indicateur": "ressources_stables",
+    "centrale": 26275043584125.0,
+    "slayer": 26275043584125.0,
+    "ecart_slayer_moins_centrale": 0.0,
+    "concordance": true
+  },
+  {
+    "cas": "Somme des activités : fonds_de_roulement",
+    "feuille": "StructureBilan",
+    "cellule": null,
+    "indicateur": "fonds_de_roulement",
+    "centrale": -771321154250.0,
+    "slayer": -771321154250.0,
+    "ecart_slayer_moins_centrale": 0.0,
+    "concordance": true
+  },
+  {
+    "cas": "Total reconstitué : moyenne × nombre",
+    "feuille": "RepartitionEffectif",
+    "cellule": null,
+    "indicateur": "effectif_total",
+    "centrale": 771411.0,
+    "slayer": 771411.0,
+    "ecart_slayer_moins_centrale": 0.0,
+    "concordance": true
+  },
+  {
+    "cas": "Total reconstitué : moyenne × nombre",
+    "feuille": "RepartitionResultat",
+    "cellule": null,
+    "indicateur": "resultat_net",
+    "centrale": 3693265308250.6333,
+    "slayer": 3693265308250.6333,
+    "ecart_slayer_moins_centrale": 0.0,
+    "concordance": true
+  },
+  {
+    "cas": "Total reconstitué : CA non négatif",
+    "feuille": "RepartitionCa",
+    "cellule": null,
+    "indicateur": "chiffre_affaires",
+    "centrale": 43177205058340.47,
+    "slayer": 43177205058340.47,
+    "ecart_slayer_moins_centrale": 0.0,
+    "concordance": true
+  },
+  {
+    "cas": "Toutes les entreprises",
+    "feuille": "Bilan",
+    "cellule": "D2",
+    "indicateur": "nombre_entreprises",
+    "centrale": 47955,
+    "slayer": 47955,
+    "ecart_slayer_moins_centrale": 0,
+    "concordance": true
+  },
+  {
+    "cas": "Entreprises NORMAL",
+    "feuille": "Bilan",
+    "cellule": "D3",
+    "indicateur": "nombre_entreprises",
+    "centrale": 15485,
+    "slayer": 15485,
+    "ecart_slayer_moins_centrale": 0,
+    "concordance": true
+  },
+  {
+    "cas": "Entreprises SMT",
+    "feuille": "Bilan",
+    "cellule": "D4",
+    "indicateur": "nombre_entreprises",
+    "centrale": 32470,
+    "slayer": 32470,
+    "ecart_slayer_moins_centrale": 0,
+    "concordance": true
+  }
+]

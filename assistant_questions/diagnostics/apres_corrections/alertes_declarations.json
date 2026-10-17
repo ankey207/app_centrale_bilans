@@ -1,0 +1,35 @@
+[
+  {
+    "type": "effectifs",
+    "libelle": "effectifs internes",
+    "entreprises": 484,
+    "sans_detail": 484
+  },
+  {
+    "type": "effectifs",
+    "libelle": "effectifs extérieurs",
+    "entreprises": 598,
+    "sans_detail": 598
+  },
+  {
+    "type": "salaires",
+    "libelle": "salaires par catégorie",
+    "entreprises": 167,
+    "sans_detail": 167
+  },
+  {
+    "type": "salaires",
+    "libelle": "salaires par origine et sexe",
+    "entreprises": 190
+  },
+  {
+    "type": "bilan",
+    "libelle": "totaux et composants du bilan actif",
+    "entreprises": 7
+  },
+  {
+    "type": "resultat_net",
+    "libelle": "résultat SMT déclaré au bilan et reconstitué",
+    "entreprises": 2447
+  }
+]

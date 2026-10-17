@@ -46,6 +46,7 @@ import numpy as np
 import os
 import gc
 from pathlib import Path
+from declarations_comptables import fusion_bilan_declare, resultat_net_par_activite, resultat_net_par_entreprise, CODES_ACTIF, CODES_PASSIF
 from population_entreprises import (
     CODE_ACTIVITE_NON_RENSEIGNEE,
     preparer_population,
@@ -78,6 +79,48 @@ class ProductionIncomplete:
 
 
 APP_DIR = Path(__file__).resolve().parent
+
+
+def fusion_bilan_liste(valeurs, codes, cote):
+    fusion = fusion_bilan_declare(dict(zip(codes, valeurs)), cote)
+    return [fusion.get(code) for code in codes]
+
+
+def rn_declares_par_activite(serveur_name, bd_name, controle=None):
+    return _rn_declares(serveur_name, bd_name, resultat_net_par_activite, controle)
+
+
+def rn_declares_par_entreprise(serveur_name, bd_name):
+    return _rn_declares(serveur_name, bd_name, resultat_net_par_entreprise)
+
+
+def _rn_declares(serveur_name, bd_name, fonction, controle=None):
+    """Réutilise la règle RN de SLayer, dans la population de production."""
+    chemin = serveur_name or bd_name
+    session = Acces_sql._current_session()
+    if session is not None:
+        cle = (str(Path(chemin).resolve()), fonction.__name__, None if controle is None else ("controle", controle))
+        if cle not in session.cache:
+            session.cache[cle] = list(fonction(session.get_connection(chemin), controle).items())
+        return dict(session.cache[cle])
+    with duckdb.connect(chemin, read_only=True) as connection:
+        preparer_population(connection)
+        return fonction(connection, controle)
+
+
+def somme_declarations(valeurs):
+    observees = [v for v in valeurs if isinstance(v, (int, float))]
+    return sum(observees) if observees else "N/A"
+
+
+def total_declare(valeurs):
+    observees = [v for v in valeurs if v is not None]
+    return sum(observees) if observees else None
+
+
+def resultat_sans_detail(resultat_net):
+    """Conserve N/A quand aucun compte de résultat ne fournit de valeur."""
+    return ["N/A"]*41 + [resultat_net if resultat_net is not None else "N/A"]
 
 
 def secteurs_depuis_duckdb(serveur_name:str,bd_name:str,avec_libelle:bool=False):
@@ -503,7 +546,7 @@ def centrale_division(
         if data: # if data!=[]
             for i in range(len(data[0])): # pour avoir le nombre de variable
                 liste=[ligne[i] for ligne in data]
-                resultat.append([sum([element[j] for element in liste if isinstance(element[j],str)==False]) for j in range(len(liste[0]))])
+                resultat.append([somme_declarations(element[j] for element in liste) for j in range(len(liste[0]))])
         
         return resultat
     # fin des sous fonction
@@ -1202,12 +1245,7 @@ def effectif_salaire(serveur_name:str,user:str,password:str,bd_name:str,fichier:
                 YD=sum([get_value(v,"YD") for v in dict_data.values()])
                 YF=sum([get_value(v,"YF") for v in dict_data.values()])
                 YG=sum([get_value(v,"YG") for v in dict_data.values()])
-                YE=YA+YB+YC+YD
-                if YF+YG==YE:
-                    pass
-                else:
-                    YF=YF+(YE-(YF+YG))
-                
+                YE=sum([get_value(v,"YE") for v in dict_data.values()])
                 s.append(YE)
                 variable=[YA,YB,YC,YD,YE,YF,YG]
 
@@ -1218,21 +1256,20 @@ def effectif_salaire(serveur_name:str,user:str,password:str,bd_name:str,fichier:
                 YK=sum([get_value(v,"YK") for v in dict_data.values()])
                 YM=sum([get_value(v,"YM") for v in dict_data.values()])
                 YN=sum([get_value(v,"YN") for v in dict_data.values()])
-                YL=YH+YI+YJ+YK
-                if YM+YN==YL:
-                    pass
-                else:
-                    YM=YM+(YL-(YM+YN))
-
-                if liste_valeurs[j]==fact_F or liste_valeurs[j]==fact_M:
+                YL=sum([get_value(v,"YL") for v in dict_data.values()])
+                if j >= 7:
                     YO=" "
                 else:
-                    YO=s[j]+YL
+                    YO=sum([get_value(v,"YO") for v in dict_data.values()])
 
                 variable=[YH,YI,YJ,YK,YL,YM,YN,YO]   
             
+            categories = ["YA","YB","YC","YD","YE","YF","YG"] if choix=="interne" else ["YH","YI","YJ","YK","YL","YM","YN","YO"]
+            variable=[total_declare(v.get(c) for v in dict_data.values()) for c in categories]
+            if choix=="externe" and j>=7:
+                variable[-1]=" "
             for i in range(len(id_ligne)):
-                insert_in_excel(fichier,variable[i],feuille,id_ligne[i],id_colonne[j])
+                insert_in_excel(fichier,variable[i] if variable[i] is not None else "N/A",feuille,id_ligne[i],id_colonne[j])
        
            
         print(f"Le tableau {feuille} est prêt!")
@@ -1306,51 +1343,24 @@ def bilan(serveur_name:str,user:str,password:str,bd_name:str,fichier:xlwings.Boo
             id_code_actif=[i for i in range(len(type))  if type[i]=="actif"]
             code_actif=[code_bilan[i] for i in id_code_actif]
             code_actif=list(set(code_actif)) # Les codes bilans (REF_LIG) où chaque element est pris une seule fois
-            code_actif.sort() # Pour ordonner de manière alphabétique
+            code_actif=CODES_ACTIF.copy() # Ordre de presentation de la maquette. # Pour ordonner de manière alphabétique
             id_code_passif=[i for i in range(len(type))  if type[i]=="passif"]
             code_passif=[code_bilan[i] for i in id_code_passif]
             code_passif=list(set(code_passif)) # Les codes bilans (REF_LIG) où chaque element est pris une seule fois
-            code_passif.sort() # Pour ordonner de manière alphabétique
+            code_passif=CODES_PASSIF.copy() # Ordre de presentation de la maquette. # Pour ordonner de manière alphabétique
 
             if choix=="actif":
-                variable=[sum([get_value(v,var) for v in dict_data.values()]) for var in code_actif]
-
-                variable[code_actif.index("AP")]=variable[code_actif.index("AP")]+variable[code_actif.index("GA")]
-                variable[code_actif.index("BB")]=variable[code_actif.index("BB")]+variable[code_actif.index("GB")]
-                variable[code_actif.index("BI")]=variable[code_actif.index("BI")]+variable[code_actif.index("GC")]
-                variable[code_actif.index("BS")]=variable[code_actif.index("BS")]+variable[code_actif.index("GD")]+variable[code_actif.index("GF")]
-
-                #formule comptable  
-
-                variable[code_actif.index("AD")]=sum([variable[code_actif.index(ele)] for ele in ['AE','AF','AG','AH']])
-                variable[code_actif.index("AI")]=sum([variable[code_actif.index(ele)] for ele in ['AJ','AK','AL','AM','AN']])
-                variable[code_actif.index("AQ")]=sum([variable[code_actif.index(ele)] for ele in ['AR','AS']])
-                variable[code_actif.index("AZ")]=sum([variable[code_actif.index(ele)] for ele in ['AI','AQ','AD','AP']])
-                variable[code_actif.index("BG")]=sum([variable[code_actif.index(ele)] for ele in ['BH','BI','BJ']])
-                variable[code_actif.index("BK")]=sum([variable[code_actif.index(ele)] for ele in ['BA','BB','BG']])
-                variable[code_actif.index("BT")]=sum([variable[code_actif.index(ele)] for ele in ['BQ','BR','BS']])
-                variable[code_actif.index("BZ")]=sum([variable[code_actif.index(ele)] for ele in ['AZ','BK','BT','BU']])
+                variable=[total_declare([v.get(var) for v in dict_data.values()]) for var in code_actif]
+                variable=fusion_bilan_liste(variable,code_actif,"actif")
                 variable=variable[:len(variable)-6]
 
             if choix=="passif":
-                variable=[sum([get_value(v,element) for v in dict_data.values()]) for element in code_passif]
-
-                variable[code_passif.index("CA")]=variable[code_passif.index("CA")]+variable[code_passif.index("HA")]
-                variable[code_passif.index("CJ")]=variable[code_passif.index("CJ")]+variable[code_passif.index("HB")]
-                variable[code_passif.index("DA")]=variable[code_passif.index("DA")]+variable[code_passif.index("HC")]
-                variable[code_passif.index("DJ")]=variable[code_passif.index("DJ")]+variable[code_passif.index("HD")]
-
-                #formule comptable  
-                variable[code_passif.index("CP")]=sum([variable[code_passif.index(ele)] for ele in ['CA','CB','CD','CE','CF','CG','CH','CJ','CL','CM']])
-                variable[code_passif.index("DD")]=sum([variable[code_passif.index(ele)] for ele in ['DA','DB','DC']])
-                variable[code_passif.index("DF")]=sum([variable[code_passif.index(ele)] for ele in ['CP','DD']])
-                variable[code_passif.index("DP")]=sum([variable[code_passif.index(ele)] for ele in ['DH','DI','DJ','DK','DM','DN']])
-                variable[code_passif.index("DT")]=sum([variable[code_passif.index(ele)] for ele in ['DQ','DR']])
-                variable[code_passif.index("DZ")]=sum([variable[code_passif.index(ele)] for ele in ['DV','DT','DP','DF']])
+                variable=[total_declare([v.get(element) for v in dict_data.values()]) for element in code_passif]
+                variable=fusion_bilan_liste(variable,code_passif,"passif")
                 variable=variable[:len(variable)-5]    
 
             for i in range(len(id_ligne)):
-                insert_in_excel(fichier,variable[i],feuille,id_ligne[i],id_colonne[j])
+                insert_in_excel(fichier,variable[i] if variable[i] is not None else "N/A",feuille,id_ligne[i],id_colonne[j])
 
         print(f"Le tableau {feuille} est prêt! ")
 
@@ -1381,6 +1391,7 @@ def bilan(serveur_name:str,user:str,password:str,bd_name:str,fichier:xlwings.Boo
 #----------------------------------------------------------------------------Fin_fonction--------------------------------------------------------------------#
 
 def resultat(serveur_name:str,user:str,password:str,bd_name:str,fichier:xlwings.Book):
+    rn_par_activite=rn_declares_par_activite(serveur_name,bd_name)
 
     '''
     Cette fonction permet de produire le tableau CompteResultat de la centrale de bilans
@@ -1398,6 +1409,10 @@ def resultat(serveur_name:str,user:str,password:str,bd_name:str,fichier:xlwings.
     def creation_tableau(fichier:xlwings.Book,liste_valeurs:list,feuille:str,id_colonne:str,id_ligne:int):
         dict_data=dictionnaire_data(secteurs=secteurs,code_variable=code,valeurs=liste_valeurs,nombre_data_par_sect=nombre_data)
         code_unique=list(set(code))
+        if not code_unique or set(code_unique).issubset({"XI", "KZC"}):
+            valeurs=[" "]+resultat_sans_detail(total_declare(rn_par_activite.values()))
+            insert_in_excel(fichier,pd.DataFrame({"Exercice N":valeurs}),feuille,id_ligne,id_colonne)
+            return
         valeur=[sum([get_value(v,element) for v in dict_data.values()]) for element in code_unique]
            
         # Les calcul (noraml +smt) définits dans le cahier de charges de la centrale des bilans
@@ -1429,7 +1444,7 @@ def resultat(serveur_name:str,user:str,password:str,bd_name:str,fichier:xlwings.
         valeur[code_unique.index("XF")]=sum([valeur[code_unique.index(ele)] for ele in ['TK','TL','TM','RM','RN']])
         valeur[code_unique.index("XG")]=sum([valeur[code_unique.index(ele)] for ele in ['XE','XF']])
         valeur[code_unique.index("XH")]=sum([valeur[code_unique.index(ele)] for ele in ['TN','TO','RO','RP']])
-        valeur[code_unique.index("XI")]=sum([valeur[code_unique.index(ele)] for ele in ['XG','XH','RQ','RS']])
+        valeur[code_unique.index("XI")]=somme_declarations(rn_par_activite.values())
 
         code_ordonne=["TA","RA","RB","XA","TB","TC","TD","XB","TE","TF","TG","TH","TI","RC","RD","RE","RF","RG","RH",
         "RI","RJ","XC","RK","XD","TJ","RL","XE","TK","TL","TM","RM","RN","XF","XG","TN","TO","RO","RP","XH","RQ","RS","XI"]
@@ -1498,6 +1513,7 @@ def tft(serveur_name:str,user:str,password:str,bd_name:str,fichier:xlwings.Book)
 #----------------------------------------------------------------------------Fin_fonction--------------------------------------------------------------------#
 
 def repartition_va_CaStockageProduit(serveur_name:str,user:str,password:str,bd_name:str,fichier:xlwings.Book):
+    rn_par_activite=rn_declares_par_activite(serveur_name,bd_name)
     '''
     Cette fonction a pour  but de produire la RepartitionVa  de la centrale de bilans (synthèse et analyse)
     '''
@@ -1546,10 +1562,8 @@ def repartition_va_CaStockageProduit(serveur_name:str,user:str,password:str,bd_n
     for v in dict_data.values()]
 
     # RESULTATS NETS
-    resultats_nets=[get_value(v,"XI")+get_value(v,"VA")+get_value(v,"VB")-get_value(v,"VC")-get_value(v,"JG")+get_value(v,"KX")-(get_value(v,"JA")+get_value(v,"JB")+get_value(v,"JD")+get_value(v,"JF")+get_value(v,"JC")+get_value(v,"JE"))
-    for v in dict_data.values()]
-    part_resultats_nets=[calcul(v1=get_value(v,"XI")+get_value(v,"VA")+get_value(v,"VB")-get_value(v,"VC")-get_value(v,"JG")+get_value(v,"KX")-(get_value(v,"JA")+get_value(v,"JB")+get_value(v,"JD")+get_value(v,"JC")+get_value(v,"JF")+get_value(v,"JE")),v2=get_value(v,"XC")+get_value(v,"VA")+get_value(v,"KX")-(get_value(v,"JA")+get_value(v,"JE")+get_value(v,"JB")+get_value(v,"JD")+get_value(v,"JF")))
-    for v in dict_data.values()]
+    resultats_nets=[rn_par_activite.get(s.split(":",1)[0]) for s in secteur]
+    part_resultats_nets=["N/A" if rn is None else calcul(rn,get_value(v,"XC")+get_value(v,"VA")+get_value(v,"KX")-(get_value(v,"JA")+get_value(v,"JE")+get_value(v,"JB")+get_value(v,"JD")+get_value(v,"JF"))) for rn,v in zip(resultats_nets,dict_data.values())]
 
     # TOTAL VA
     total_va=[get_value(v,"XC")+get_value(v,"VA")+get_value(v,"KX")-(get_value(v,"JA")+get_value(v,"JB")+get_value(v,"JE")+get_value(v,"JD")+get_value(v,"JF"))
@@ -1602,6 +1616,13 @@ def repartition_va_CaStockageProduit(serveur_name:str,user:str,password:str,bd_n
             data.loc[data.shape[0]]=vec
         else:
             pass
+
+    # Même source RN pour toutes les lignes de présentation des activités.
+    data["RESULTATS NETS"] = [
+        rn_par_activite.get(s.split(":",1)[0])
+        if rn_par_activite.get(s.split(":",1)[0]) is not None else "N/A"
+        for s in data["SECTEURS ACTIVITES"]
+    ]
 
     # Sauvegarde du taleau dans le classeur excel nommé Centrale Bilans(Synthese et analyse)_mis_forme.xlsx
 
@@ -1933,24 +1954,24 @@ def effectif_salaire_par_origine(serveur_name:str,user:str,password:str,bd_name:
     nombre_data=[ligne[1] for ligne in liste_resultats[1]]
 
     # On sauvegarde les différentes variables dans des listes
-    eff_nat=[ligne[2]+ligne[3] for ligne in liste_resultats[0]] 
-    eff_uemoa=[ligne[4]+ligne[5] for ligne in liste_resultats[0]] 
-    eff_hors_uemoa=[ligne[6]+ligne[7] for ligne in liste_resultats[0]]
-    sal_nat=[ligne[9]+ligne[10] for ligne in liste_resultats[0]]
-    sal_uemoa=[ligne[11]+ligne[12] for ligne in liste_resultats[0]]
-    sal_hors_uemoa=[ligne[13]+ligne[14] for ligne in liste_resultats[0]]
+    eff_nat=[total_declare((ligne[2],ligne[3])) for ligne in liste_resultats[0]]
+    eff_uemoa=[total_declare((ligne[4],ligne[5])) for ligne in liste_resultats[0]]
+    eff_hors_uemoa=[total_declare((ligne[6],ligne[7])) for ligne in liste_resultats[0]]
+    sal_nat=[total_declare((ligne[9],ligne[10])) for ligne in liste_resultats[0]]
+    sal_uemoa=[total_declare((ligne[11],ligne[12])) for ligne in liste_resultats[0]]
+    sal_hors_uemoa=[total_declare((ligne[13],ligne[14])) for ligne in liste_resultats[0]]
 
     def creation_tableau(valeurs:list,feuille:str,index_debut:int):
 
         dict_data=dictionnaire_data(secteurs=secteurs,code_variable=code_cat,valeurs=valeurs,nombre_data_par_sect=nombre_data)
         
-        YA=[get_value(v,"YA") for v in dict_data.values()] # cahque v est un dictionnaire associé à un secteur qui contient les données sur les variables (YA,...)  
-        YB=[get_value(v,"YB") for v in dict_data.values()]
-        YC=[get_value(v,"YC") for v in dict_data.values()]
-        YD=[get_value(v,"YD") for v in dict_data.values()]
-        YE=[sum([get_value(v,ele) for ele in ["YA","YB","YC","YD"]]) for v in dict_data.values()]
-        YF=[get_value(v,"YF") for v in dict_data.values()]
-        YG=[get_value(v,"YG") for v in dict_data.values()]
+        YA=[v.get("YA") if v.get("YA") is not None else "N/A" for v in dict_data.values()] # cahque v est un dictionnaire associé à un secteur qui contient les données sur les variables (YA,...)
+        YB=[v.get("YB") if v.get("YB") is not None else "N/A" for v in dict_data.values()]
+        YC=[v.get("YC") if v.get("YC") is not None else "N/A" for v in dict_data.values()]
+        YD=[v.get("YD") if v.get("YD") is not None else "N/A" for v in dict_data.values()]
+        YE=[v.get("YE") if v.get("YE") is not None else "N/A" for v in dict_data.values()]
+        YF=[v.get("YF") if v.get("YF") is not None else "N/A" for v in dict_data.values()]
+        YG=[v.get("YG") if v.get("YG") is not None else "N/A" for v in dict_data.values()]
 
         
 
@@ -2343,7 +2364,6 @@ def effectif_salaire_secteur(serveur_name:str,user:str,password:str,bd_name:str,
                 if choix=="interne":
                     l=["YA","YB","YC","YD","YE","YF","YG"]
                     variable=[get_value(data_sect,i) for i in l]
-                    variable[l.index('YE')]=variable[l.index('YA')]+variable[l.index('YB')]+variable[l.index('YC')]+variable[l.index('YD')]
 
 
 
@@ -2351,11 +2371,14 @@ def effectif_salaire_secteur(serveur_name:str,user:str,password:str,bd_name:str,
                 if choix=="externe":
                     l=["YH","YI","YJ","YK","YL","YM","YN","YO"]
                     variable=[get_value(data_sect,i) for i in l]
-                    variable[l.index('YL')]=variable[l.index('YH')]+variable[l.index('YI')]+variable[l.index('YJ')]+variable[l.index('YK')]
                     
 
-                    if liste_valeurs[j]==fact_F or liste_valeurs[j]==fact_M:
+                    if j >= 7:
                         variable[-1]=" "
+                variable=[data_sect.get(c) for c in l]
+                if choix=="externe" and j>=7:
+                    variable[-1]=" "
+                variable=["N/A" if v is None else v for v in variable]
                 data_secteurs.append(variable)
             else:
                 print(f"Il n'y a pas les informations necessaires sur ce secteur {code_secteur}")
@@ -2459,48 +2482,23 @@ def bilan_secteur(serveur_name:str,user:str,password:str,bd_name:str,fichier:xlw
             id_code_actif=[i for i in range(len(type))  if type[i]=="actif"]
             code_actif=[code_bilan[i] for i in id_code_actif]
             code_actif=list(set(code_actif)) # Les codes bilans (REF_LIG) où chaque element est pris une seule fois
-            code_actif.sort() # Pour ordonner de manière alphabétique
+            code_actif=CODES_ACTIF.copy() # Ordre de presentation de la maquette. # Pour ordonner de manière alphabétique
             id_code_passif=[i for i in range(len(type))  if type[i]=="passif"]
             code_passif=[code_bilan[i] for i in id_code_passif]
             code_passif=list(set(code_passif)) # Les codes bilans (REF_LIG) où chaque element est pris une seule fois
-            code_passif.sort() # Pour ordonner de manière alphabétique
+            code_passif=CODES_PASSIF.copy() # Ordre de presentation de la maquette. # Pour ordonner de manière alphabétique
 
             ele_match=[ele for ele in secteurs if ele[:7]==code_secteur]
             if ele_match:
                 data_sect=dict_data.get(ele_match[0])
                 if choix=="actif":
-                    variable=[get_value(data_sect,element) for element in code_actif]
-                    variable[code_actif.index("AP")]=variable[code_actif.index("AP")]+variable[code_actif.index("GA")]
-                    variable[code_actif.index("BB")]=variable[code_actif.index("BB")]+variable[code_actif.index("GB")]
-                    variable[code_actif.index("BI")]=variable[code_actif.index("BI")]+variable[code_actif.index("GC")]
-                    variable[code_actif.index("BS")]=variable[code_actif.index("BS")]+variable[code_actif.index("GD")]+variable[code_actif.index("GF")]
-                    variable[code_actif.index("BT")]=variable[code_actif.index("BT")]+variable[code_actif.index("GD")]+variable[code_actif.index("GF")]
-                    variable[code_actif.index("BZ")]=variable[code_actif.index("BZ")]+variable[code_actif.index("GZ")]
-                    #formule comptable
-                    variable[code_actif.index("AD")]=sum([variable[code_actif.index(ele)] for ele in ['AE','AF','AG','AH']])
-                    variable[code_actif.index("AI")]=sum([variable[code_actif.index(ele)] for ele in ['AJ','AK','AL','AM','AN']])
-                    variable[code_actif.index("AQ")]=sum([variable[code_actif.index(ele)] for ele in ['AR','AS']])
-                    variable[code_actif.index("AZ")]=sum([variable[code_actif.index(ele)] for ele in ['AI','AQ','AD','AP']])
-                    variable[code_actif.index("BG")]=sum([variable[code_actif.index(ele)] for ele in ['BH','BI','BJ']])
-                    variable[code_actif.index("BK")]=sum([variable[code_actif.index(ele)] for ele in ['BA','BB','BG']])
-                    variable[code_actif.index("BT")]=sum([variable[code_actif.index(ele)] for ele in ['BQ','BR','BS']])
-                    variable[code_actif.index("BZ")]=sum([variable[code_actif.index(ele)] for ele in ['AZ','BK','BT','BU']])
+                    variable=[data_sect.get(element) for element in code_actif]
+                    variable=fusion_bilan_liste(variable,code_actif,"actif")
                     variable=variable[:len(variable)-6]
                     
                 if choix=="passif":
-                    variable=[get_value(data_sect,element) for element in code_passif]
-                    variable[code_passif.index("CA")]=variable[code_passif.index("CA")]+variable[code_passif.index("HA")]
-                    variable[code_passif.index("CJ")]=variable[code_passif.index("CJ")]+variable[code_passif.index("HB")]
-                    variable[code_passif.index("DA")]=variable[code_passif.index("DA")]+variable[code_passif.index("HC")]
-                    variable[code_passif.index("DJ")]=variable[code_passif.index("DJ")]+variable[code_passif.index("HD")]
-                    variable[code_passif.index("DZ")]=variable[code_passif.index("DZ")]+variable[code_passif.index("HZ")]
-                    #formule comptable
-                    variable[code_passif.index("CP")]=sum([variable[code_passif.index(ele)] for ele in ['CA','CB','CD','CE','CF','CG','CH','CJ','CL','CM']])
-                    variable[code_passif.index("DD")]=sum([variable[code_passif.index(ele)] for ele in ['DA','DB','DC']])
-                    variable[code_passif.index("DF")]=sum([variable[code_passif.index(ele)] for ele in ['CP','DD']])
-                    variable[code_passif.index("DP")]=sum([variable[code_passif.index(ele)] for ele in ['DH','DI','DJ','DK','DM','DN']])
-                    variable[code_passif.index("DT")]=sum([variable[code_passif.index(ele)] for ele in ['DQ','DR']])
-                    variable[code_passif.index("DZ")]=sum([variable[code_passif.index(ele)] for ele in ['DV','DT','DP','DF']])
+                    variable=[data_sect.get(element) for element in code_passif]
+                    variable=fusion_bilan_liste(variable,code_passif,"passif")
                     variable=variable[:len(variable)-5]
                 data_secteur.append(variable)
 
@@ -2510,7 +2508,7 @@ def bilan_secteur(serveur_name:str,user:str,password:str,bd_name:str,fichier:xlw
 
             if si_pour_division==False: # on enregistre si on s'intéresse pas aux productions par division
                 for i in range(len(id_ligne)):
-                    insert_in_excel(fichier,variable[i],feuille,id_ligne[i],id_colonne[j])
+                    insert_in_excel(fichier,variable[i] if variable[i] is not None else "N/A",feuille,id_ligne[i],id_colonne[j])
 
         if si_pour_division:
             return data_secteur
@@ -2558,6 +2556,7 @@ def bilan_secteur(serveur_name:str,user:str,password:str,bd_name:str,fichier:xlw
 
 
 def resultat_secteur(serveur_name:str,user:str,password:str,bd_name:str,fichier:xlwings.Book,liste_code_secteur:list,si_pour_division=False):
+    rn_par_activite=rn_declares_par_activite(serveur_name,bd_name)
     
     
     '''
@@ -2579,6 +2578,12 @@ def resultat_secteur(serveur_name:str,user:str,password:str,bd_name:str,fichier:
         code_unique=list(set(code))
 
         ele_match=[ele for ele in secteurs if ele[:7]==code_secteur]
+        if not ele_match or set(code_unique).issubset({"XI", "KZC"}):
+            valeurs=resultat_sans_detail(rn_par_activite.get(code_secteur))
+            if si_pour_division:
+                return [valeurs]
+            insert_in_excel(fichier,pd.DataFrame({"Exercice N":[" "]+valeurs}),feuille,id_ligne,id_colonne)
+            return None
         if ele_match:
             data_sect=dict_data.get(ele_match[0])
             valeur=[get_value(data_sect,element) for element in code_unique]
@@ -2621,7 +2626,7 @@ def resultat_secteur(serveur_name:str,user:str,password:str,bd_name:str,fichier:
             valeur[code_unique.index("XF")]=sum([valeur[code_unique.index(ele)] for ele in ['TK','TL','TM','RM','RN']])
             valeur[code_unique.index("XG")]=sum([valeur[code_unique.index(ele)] for ele in ['XE','XF']])
             valeur[code_unique.index("XH")]=sum([valeur[code_unique.index(ele)] for ele in ['TN','TO','RO','RP']])
-            valeur[code_unique.index("XI")]=sum([valeur[code_unique.index(ele)] for ele in ['XG','XH','RQ','RS']])
+            valeur[code_unique.index("XI")]=rn_par_activite.get(code_secteur) if rn_par_activite.get(code_secteur) is not None else "N/A"
 
             code_ordonne=["TA","RA","RB","XA","TB","TC","TD","XB","TE","TF","TG","TH","TI","RC","RD","RE","RF","RG","RH",
             "RI","RJ","XC","RK","XD","TJ","RL","XE","TK","TL","TM","RM","RN","XF","XG","TN","TO","RO","RP","XH","RQ","RS","XI"]
@@ -2927,23 +2932,20 @@ def ratio(serveur_name:str,user:str,password:str,bd_name:str,code:str,fichier:xl
         return [valeur/100 for valeur in liste if isinstance(valeur,str)==False] 
         '''for v in dict_data.values permet d'obtenir pour chaque entreprise le dictionnaire qui contient les informations sur les variables 
         '''
-    def rent_capital():# Cette fonction calcul Rentabilité en capital (Résultat net/(capital-dotation)) pour chaque entreprise du secteur. Ces coefficients sont sauvegardés dans une liste
-        # « Capital-dotation » désigne le capital CA + HA, sans déduction de charges.
-        if cas_du_critere_controle_entreprise:
-            liste=[calcul(get_value(v,"XI")+get_value(v,"VA")+get_value(v,"VB")-get_value(v,"VC")-get_value(v,"JG")+(get_value(v,"KX")-(get_value(v,"JA")+get_value(v,"JB")+get_value(v,"JD")+get_value(v,"JF")+get_value(v,"JC")+get_value(v,"JE"))),get_value(v,"CA")+get_value(v,"HA")) for k,v in dict_data.items() if k in cas_du_critere_controle_entreprise]
-        else:
-            liste=[calcul(get_value(v,"XI")+get_value(v,"VA")+get_value(v,"VB")-get_value(v,"VC")-get_value(v,"JG")+(get_value(v,"KX")-(get_value(v,"JA")+get_value(v,"JB")+get_value(v,"JD")+get_value(v,"JF")+get_value(v,"JC")+get_value(v,"JE"))),get_value(v,"CA")+get_value(v,"HA")) for k,v in dict_data.items()]
-        return [valeur for valeur in liste if isinstance(valeur,str)==False] 
-        '''for v in dict_data.values permet d'obtenir pour chaque entreprise le dictionnaire qui contient les informations sur les variables 
-        '''
-    def rent_acti():# Cette fonction calcul Rentabilité de l’activité (Résultat net/(chiffres d’affaires HT) pour chaque entreprise du secteur. Ces coefficients sont sauvegardés dans une liste
-        if cas_du_critere_controle_entreprise:
-            liste=[calcul(get_value(v,"XI")+get_value(v,"VA")+get_value(v,"VB")-get_value(v,"VC")-get_value(v,"JG")+(get_value(v,"KX")-(get_value(v,"JA")+get_value(v,"JB")+get_value(v,"JD")+get_value(v,"JF")+get_value(v,"JC")+get_value(v,"JE"))),get_value(v,"XB")+get_value(v,"KA")+get_value(v,"KB")) for k,v in dict_data.items() if k in cas_du_critere_controle_entreprise]
-        else:
-            liste=[calcul(get_value(v,"XI")+get_value(v,"VA")+get_value(v,"VB")-get_value(v,"VC")-get_value(v,"JG")+(get_value(v,"KX")-(get_value(v,"JA")+get_value(v,"JB")+get_value(v,"JD")+get_value(v,"JF")+get_value(v,"JC")+get_value(v,"JE"))),get_value(v,"XB")+get_value(v,"KA")+get_value(v,"KB")) for k,v in dict_data.items()]  
-        return [valeur for valeur in liste if isinstance(valeur,str)==False] 
-        '''for v in dict_data.values permet d'obtenir pour chaque entreprise le dictionnaire qui contient les informations sur les variables 
-        '''
+    rn_entreprises=rn_declares_par_entreprise(serveur_name,bd_name)
+
+    def rent_capital():
+        valeurs=[calcul(rn_entreprises[k],get_value(v,"CA")+get_value(v,"HA"))
+                for k,v in dict_data.items() if rn_entreprises.get(k) is not None
+                and (not cas_du_critere_controle_entreprise or k in cas_du_critere_controle_entreprise)]
+        return [v for v in valeurs if isinstance(v,(int,float))]
+
+    def rent_acti():
+        valeurs=[calcul(rn_entreprises[k],get_value(v,"XB")+get_value(v,"KA")+get_value(v,"KB"))
+                for k,v in dict_data.items() if rn_entreprises.get(k) is not None
+                and (not cas_du_critere_controle_entreprise or k in cas_du_critere_controle_entreprise)]
+        return [v for v in valeurs if isinstance(v,(int,float))]
+
     def taux_renu_capital():# Cette fonction calcul Taux de rémunération du capital (résultats distribués/(capital-dotation)) pour chaque entreprise du secteur. Ces coefficients sont sauvegardés dans une liste
         # FN est un decaissement negatif dans le TFT ; -FN est le dividende verse.
         liste=[calcul(-get_value(v,"FN"),get_value(v,"CA")+get_value(v,"HA")) for k,v in dict_data.items()
@@ -3135,43 +3137,19 @@ def bilan_selon_controle_entreprise(serveur_name:str,user:str,password:str,bd_na
     montant_net_passif=[ligne[1] for ligne in liste_resultats[1]]
 
     def insertion_modification(variable:list,code_variable:list,fichier:xlwings.Book,id_colonne:str,id_ligne:list,choix:str):
-        
+        valeurs=dict(zip(code_variable,variable))
+        code_variable=CODES_ACTIF if choix=="actif" else CODES_PASSIF
+        variable=[valeurs.get(c) for c in code_variable]
         if choix=="actif":
-            variable[code_variable.index("AP")]=variable[code_variable.index("AP")]+variable[code_variable.index("GA")]
-            variable[code_variable.index("BB")]=variable[code_variable.index("BB")]+variable[code_variable.index("GB")]
-            variable[code_variable.index("BI")]=variable[code_variable.index("BI")]+variable[code_variable.index("GC")]
-            variable[code_variable.index("BS")]=variable[code_variable.index("BS")]+variable[code_variable.index("GD")]+variable[code_variable.index("GF")]
-            variable[code_variable.index("BT")]=variable[code_variable.index("BT")]+variable[code_variable.index("GD")]+variable[code_variable.index("GF")]
-            variable[code_variable.index("BZ")]=variable[code_variable.index("BZ")]+variable[code_variable.index("GZ")]
-            # formule comptable
-            variable[code_variable.index("AD")]=sum([variable[code_variable.index(ele)] for ele in ['AE','AF','AG','AH']])
-            variable[code_variable.index("AI")]=sum([variable[code_variable.index(ele)] for ele in ['AJ','AK','AL','AM','AN']])
-            variable[code_variable.index("AQ")]=sum([variable[code_variable.index(ele)] for ele in ['AR','AS']])
-            variable[code_variable.index("AZ")]=sum([variable[code_variable.index(ele)] for ele in ['AI','AQ','AD','AP']])
-            variable[code_variable.index("BG")]=sum([variable[code_variable.index(ele)] for ele in ['BH','BI','BJ']])
-            variable[code_variable.index("BK")]=sum([variable[code_variable.index(ele)] for ele in ['BA','BB','BG']])
-            variable[code_variable.index("BT")]=sum([variable[code_variable.index(ele)] for ele in ['BQ','BR','BS']])
-            variable[code_variable.index("BZ")]=sum([variable[code_variable.index(ele)] for ele in ['AZ','BK','BT','BU']])
+            variable=fusion_bilan_liste(variable,code_variable,"actif")
             variable=variable[:len(variable)-6]
 
         if choix=="passif":
-                    
-            variable[code_variable.index("CA")]=variable[code_variable.index("CA")]+variable[code_variable.index("HA")]
-            variable[code_variable.index("CJ")]=variable[code_variable.index("CJ")]+variable[code_variable.index("HB")]
-            variable[code_variable.index("DA")]=variable[code_variable.index("DA")]+variable[code_variable.index("HC")]
-            variable[code_variable.index("DJ")]=variable[code_variable.index("DJ")]+variable[code_variable.index("HD")]
-            variable[code_variable.index("DZ")]=variable[code_variable.index("DZ")]+variable[code_variable.index("HZ")]
-            # formule comptable
-            variable[code_variable.index("CP")]=sum([variable[code_variable.index(ele)] for ele in ['CA','CB','CD','CE','CF','CG','CH','CJ','CM','CL']])
-            variable[code_variable.index("DD")]=sum([variable[code_variable.index(ele)] for ele in ['DA','DB','DC']])
-            variable[code_variable.index("DF")]=sum([variable[code_variable.index(ele)] for ele in ['CP','DD']])
-            variable[code_variable.index("DP")]=sum([variable[code_variable.index(ele)] for ele in ['DH','DI','DJ','DK','DM','DN']])
-            variable[code_variable.index("DT")]=sum([variable[code_variable.index(ele)] for ele in ['DQ','DR']])
-            variable[code_variable.index("DZ")]=sum([variable[code_variable.index(ele)] for ele in ['DV','DT','DP','DF']])
+            variable=fusion_bilan_liste(variable,code_variable,"passif")
             variable=variable[:len(variable)-5]
         
         for i in range(len(variable)): # pour chaque colonne on parcour les données obtenues 
-            insert_in_excel(fichier,variable[i],f"Divisions{type_controle[0]}",id_ligne[i],id_colonne)
+            insert_in_excel(fichier,"N/A" if variable[i] is None else variable[i],f"Divisions{type_controle[0]}",id_ligne[i],id_colonne)
 
     #  Actif
     id_ligne=[46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63,64,65,66,67,68,69,70,71,72,73,74]
@@ -3188,12 +3166,17 @@ def bilan_selon_controle_entreprise(serveur_name:str,user:str,password:str,bd_na
 
 
 def  resultat_selon_controle_entreprise(serveur_name:str,user:str,password:str,bd_name:str,fichier:xlwings.Book,type_controle:list):
+    rn_par_activite=rn_declares_par_activite(serveur_name,bd_name,type_controle[1])
     scripts=['resultat_fct_entr.sql']
     resultat_req=Acces_sql.lancement_scripts_sql(serveur_name,user,password,bd_name,scripts,replace=['type_controle_entreprise',type_controle[1]])
 
     # variables 
     code_variable=[ligne[0] for ligne in resultat_req[0]]
     montant_net=[ligne[1] for ligne in resultat_req[0]]
+    if not code_variable or set(code_variable).issubset({"XI", "KZC"}):
+        valeurs=[" "]+resultat_sans_detail(total_declare(rn_par_activite.values()))
+        insert_in_excel(fichier,pd.DataFrame({"Exercice N":valeurs}),f"Divisions{type_controle[0]}",82,"I")
+        return
 
      # Les calcul (noraml +smt) définits dans le cahier de charges de la centrale des bilans
     a=montant_net[code_variable.index("KX")]-(montant_net[code_variable.index("JA")]+montant_net[code_variable.index("JB")]+montant_net[code_variable.index("JD")]+montant_net[code_variable.index("JF")]+montant_net[code_variable.index("JC")]+montant_net[code_variable.index("JE")])
@@ -3224,7 +3207,7 @@ def  resultat_selon_controle_entreprise(serveur_name:str,user:str,password:str,b
     montant_net[code_variable.index("XF")]=sum([montant_net[code_variable.index(ele)] for ele in ['TK','TL','TM','RM','RN']])
     montant_net[code_variable.index("XG")]=sum([montant_net[code_variable.index(ele)] for ele in ['XE','XF']])
     montant_net[code_variable.index("XH")]=sum([montant_net[code_variable.index(ele)] for ele in ['TN','TO','RO','RP']])
-    montant_net[code_variable.index("XI")]=sum([montant_net[code_variable.index(ele)] for ele in ['XG','XH','RQ','RS']])
+    montant_net[code_variable.index("XI")]=somme_declarations(rn_par_activite.values())
 
     code_ordonne=["TA","RA","RB","XA","TB","TC","TD","XB","TE","TF","TG","TH","TI","RC","RD","RE","RF","RG","RH",
      "RI","RJ","XC","RK","XD","TJ","RL","XE","TK","TL","TM","RM","RN","XF","XG","TN","TO","RO","RP","XH","RQ","RS","XI"]
@@ -3314,55 +3297,41 @@ def  effectif_selon_controle_entreprise(serveur_name:str,user:str,password:str,b
 
     effectif_salaire_interne_division=[M_nat,F_nat,M_uemoa,F_uemoa,M_hors_uemoa,F_hors_uemoa,total_eff_int,M_nat_sal,F_nat_sal,M_uemoa_sal,F_uemoa_sal,M_hors_uemoa_sal,F_hors_uemoa_sal,total_sal_int]
     
-    s=[]
-    
-    for var in effectif_salaire_interne_division:
-        var[code_cat_interne.index('YE')]=sum([var[code_cat_interne.index(ele)] for ele in ['YA','YB','YC','YD']])
-
-        if var[code_cat_interne.index('YE')]==var[code_cat_interne.index('YF')]+var[code_cat_interne.index('YG')]:
-            pass
-        else:
-            var[code_cat_interne.index('YF')]=var[code_cat_interne.index('YF')]+(var[code_cat_interne.index('YE')]-(var[code_cat_interne.index('YF')]+var[code_cat_interne.index('YG')]))
-        s.append(var[code_cat_interne.index('YE')])
+    categories_internes=["YA","YB","YC","YD","YE","YF","YG"]
+    effectif_salaire_interne_division=[
+        [dict(zip(code_cat_interne,colonne)).get(c) for c in categories_internes]
+        for colonne in effectif_salaire_interne_division
+    ]
 
     id_ligne=[8,9,10,11,12,13,14]
     id_colonne=["C","D","E","F","G","H","I","R","S","T","U","V","W","Z"]
 
     for j in range(len(effectif_salaire_interne_division)):
         for i in range(7):
-            insert_in_excel(fichier,effectif_salaire_interne_division[j][i],f"Divisions{type_controle[0]}",id_ligne[i],id_colonne[j])
+            insert_in_excel(fichier,"N/A" if effectif_salaire_interne_division[j][i] is None else effectif_salaire_interne_division[j][i],f"Divisions{type_controle[0]}",id_ligne[i],id_colonne[j])
     
 
     id_ligne=[20,21,22,23,24,25,26]
     id_colonne=["C","D","E","F","G","H","I","C","D","E","F","G","H","I"]
     for j in range(len(effectif_salaire_interne_division)):
         for i in range(7):
-            insert_in_excel(fichier,effectif_salaire_interne_division[j][i],f"Divisions{type_controle[0]}",id_ligne[i],id_colonne[j])
+            insert_in_excel(fichier,"N/A" if effectif_salaire_interne_division[j][i] is None else effectif_salaire_interne_division[j][i],f"Divisions{type_controle[0]}",id_ligne[i],id_colonne[j])
 
 
     effectif_salaire_externe_division=[M_nat_ext,F_nat_ext,M_uemoa_ext,F_uemoa_ext,M_hors_uemoa_ext,F_hors_uemoa_ext,total_eff_ext,fact_M,fact_F]
 
-    k=0
-    for var in effectif_salaire_externe_division:
-        var[code_cat_externe.index('YL')]=sum([var[code_cat_externe.index(ele)] for ele in ['YH','YI','YJ','YK']])
-
-        if var[code_cat_externe.index('YL')]==var[code_cat_externe.index('YM')]+var[code_cat_externe.index('YN')]:
-            pass
-        else:
-            var[code_cat_externe.index('YM')]=var[code_cat_externe.index('YM')]+(var[code_cat_externe.index('YL')]-(var[code_cat_externe.index('YM')]+var[code_cat_externe.index('YN')]))
-        
-        var[code_cat_externe.index('YO')]=var[code_cat_externe.index('YL')]+s[k]
-        
-        if var==fact_F or var==fact_M:
-            var[code_cat_externe.index('YO')]=' '
-        k+=1
-        
-
+    categories_externes=["YH","YI","YJ","YK","YL","YM","YN","YO"]
+    effectif_salaire_externe_division=[
+        [dict(zip(code_cat_externe,colonne)).get(c) for c in categories_externes]
+        for colonne in effectif_salaire_externe_division
+    ]
+    for colonne in effectif_salaire_externe_division[7:]:
+        colonne[-1]=" "
 
     id_ligne=[31,32,33,34,35,36,37,38]
     id_colonne=["C","D","E","F","G","H","I","J","K"]
     for j in range(len(effectif_salaire_externe_division)):
         for i in range(len(id_ligne)):
-            insert_in_excel(fichier,effectif_salaire_externe_division[j][i],f"Divisions{type_controle[0]}",id_ligne[i],id_colonne[j])
+            insert_in_excel(fichier,"N/A" if effectif_salaire_externe_division[j][i] is None else effectif_salaire_externe_division[j][i],f"Divisions{type_controle[0]}",id_ligne[i],id_colonne[j])
 
     print(f"effectif prêt pour la division {type_controle[0]}")

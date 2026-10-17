@@ -241,21 +241,21 @@ class CalculsTest(unittest.TestCase):
         rows = [row for row in self.repartition_query() if row[0] == "XB+KA+KB"]
         self.assertEqual([(row[2], row[3]) for row in rows], [("E1", 150.0)])
 
-    def test_resultat_smt_declare_au_bilan_prioritaire_sur_les_recettes(self):
+    def test_resultat_smt_calcule_depuis_resultat_malgre_hb(self):
         with duckdb.connect(self.database) as conn:
             conn.execute("UPDATE entreprise SET SYS_PRAT='SMT'")
             conn.execute("INSERT INTO passif (GREF_REGCOM, REF_LIG, MNT_NET_EXO) VALUES ('E1', 'HB', '25')")
-            conn.execute("INSERT INTO resultat (GREF_REGCOM, REF_LIG, MNT_NET_EXO) VALUES ('E1', 'KX', '100'), ('E1', 'JA', '20')")
+            conn.execute("INSERT INTO resultat (GREF_REGCOM, REF_LIG, MNT_NET_EXO) VALUES ('E1', 'KX', '100'), ('E1', 'JA', '20'), ('E1', 'KZC', '-5')")
         rows = [row for row in self.repartition_query() if row[0] == "resu_net_id"]
-        self.assertEqual([(row[2], row[3]) for row in rows], [("E1", 25.0)])
+        self.assertEqual([(row[2], row[3]) for row in rows], [("E1", -5.0)])
 
-    def test_resultat_smt_reconstitue_inclut_variations_et_amortissements(self):
+    def test_resultat_smt_kzc_prioritaire_sur_les_composants(self):
         with duckdb.connect(self.database) as conn:
             conn.execute("UPDATE entreprise SET SYS_PRAT='SMT'")
-            for ref, amount in [("KX", 100), ("JA", 40), ("JC", 10), ("VA", 20), ("VB", 10), ("VC", 3), ("JG", 5)]:
+            for ref, amount in [("KX", 100), ("JA", 40), ("JC", 10), ("VA", 20), ("VB", 10), ("VC", 3), ("JG", 5), ("KZC", -12)]:
                 conn.execute("INSERT INTO resultat (GREF_REGCOM, REF_LIG, MNT_NET_EXO) VALUES ('E1', ?, ?)", [ref, str(amount)])
         rows = [row for row in self.repartition_query() if row[0] == "resu_net_id"]
-        self.assertEqual([(row[2], row[3]) for row in rows], [("E1", 72.0)])
+        self.assertEqual([(row[2], row[3]) for row in rows], [("E1", -12.0)])
 
     def mixed_synthesis_book(self):
         with duckdb.connect(self.database) as conn:

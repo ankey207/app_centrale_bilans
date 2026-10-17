@@ -1,0 +1,7 @@
+motley-slayer==1.2.0
+openai==3.31.0
+streamlit==1.66.0
+python-dotenv==1.2.4
+pandas==3.0.6
+duckdb==1.5.6
+openpyxl==3.1.5

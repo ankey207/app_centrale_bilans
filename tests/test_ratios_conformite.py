@@ -76,7 +76,7 @@ class RatiosConformiteTest(unittest.TestCase):
         with duckdb.connect(self.database) as conn:
             self.use_smt(conn)
             self.amounts(conn, "passif", {"HA": 100})
-            self.amounts(conn, "resultat", {"KX": 100, "JA": 50, "JG": 10})
+            self.amounts(conn, "resultat", {"KX": 100, "JA": 50, "JG": 10, "KZC": 40})
         for selected in (None, ["E1"]):
             with self.subTest(selected=selected):
                 self.assertEqual(self.ratios(selected)[17], [40.0])

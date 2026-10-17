@@ -10,19 +10,19 @@
           "Indicateur": "Effectif interne par categorie",
           "Definition": "Personnel propre declare par categorie professionnelle, nationalite et sexe.",
           "Source": "effectif_interne_salaire, ligne_cat_prof",
-          "Formule": "Somme des colonnes EFECT_*_INT par COD_CAT et par unite produite."
+          "Formule": "Ventilations EFECT_*_INT ; total declare TOT_EFECT_INT par COD_CAT. YE interne, YF permanents et YG saisonniers sont conserves sans ajustement."
         },
         {
           "Indicateur": "Masse salariale interne",
           "Definition": "Total des salaires du personnel propre par categorie, nationalite et sexe.",
           "Source": "effectif_interne_salaire",
-          "Formule": "Somme des colonnes SAL_NAT_*, SAL_UEMOA_*, SAL_HORS_UEMOA_*."
+          "Formule": "Ventilations SAL_NAT_*, SAL_UEMOA_*, SAL_HORS_UEMOA_* ; total declare TOT_SAL, categorie YE pour la masse salariale interne."
         },
         {
           "Indicateur": "Effectif externe facture",
           "Definition": "Personnel externe facture, ventile par categorie, nationalite et sexe.",
           "Source": "effectif_externe_facture, ligne_cat_prof",
-          "Formule": "Somme des colonnes EFECT_*_EXT par COD_CAT et par unite produite."
+          "Formule": "Ventilations EFECT_*_EXT ; total declare TOT_EFECT_EXT. YL exterieur, YM permanents et YO general sont conserves sans ajustement."
         },
         {
           "Indicateur": "Montant facture externe",
@@ -46,13 +46,13 @@
       "rows": [
         {
           "Indicateur": "Postes d'actif",
-          "Definition": "Montants bruts, amortissements/depreciations et montants nets des lignes d'actif.",
+          "Definition": "Montants declares des lignes d'actif, y compris les totaux et sous-totaux. Les contradictions avec les composants sont signalees sans recalcul des totaux.",
           "Source": "actif, ligne_actifs",
           "Formule": "Somme par REF_LIG des MNT_BRUT_EXO, MNT_AMORT_DEPR_EXO et MNT_NET_EXO."
         },
         {
           "Indicateur": "Postes de passif",
-          "Definition": "Montants nets des lignes de passif.",
+          "Definition": "Montants nets declares des lignes de passif, avec fusions NORMAL/SMT pour la presentation commune.",
           "Source": "passif, ligne_passifs",
           "Formule": "Somme par REF_LIG de MNT_NET_EXO."
         },
@@ -118,10 +118,10 @@
           "Formule": "XC + VA + KX - (JA + JB + JD + JE + JF)."
         },
         {
-          "Indicateur": "Resultat net corrige",
-          "Definition": "Resultat net reconstitue pour certains ratios de rentabilite.",
-          "Source": "resultat",
-          "Formule": "XI + VA + VB - VC - JG + KX - (JA + JB + JD + JE + JF + JC)."
+          "Indicateur": "Resultat net du compte de resultat",
+          "Definition": "Meme resultat net dans les syntheses, repartitions et ratios de rentabilite ; le systeme comptable declare determine la regle.",
+          "Source": "resultat uniquement pour les montants ; entreprise pour SYS_PRAT ; declarations_comptables.py",
+          "Formule": "NORMAL : XI. SMT : KZC directement, sans reconstitution ni condition sur KX. Poste absent ou inexploitable : N/A ; zero declare conserve."
         },
         {
           "Indicateur": "Charges de personnel",
@@ -285,13 +285,13 @@
           "Indicateur": "Rentabilite en capital",
           "Definition": "Resultat net corrige rapporte au capital ou a la dotation (CA pour NORMAL, HA pour SMT), sans deduire les charges d'amortissement ou de provision du capital.",
           "Source": "resultat, passif",
-          "Formule": "(XI + VA + VB - VC - JG + KX - (JA + JB + JD + JF + JC + JE)) / (CA + HA)"
+          "Formule": "Resultat net declare (XI NORMAL, KZC SMT) / (CA + HA)"
         },
         {
           "Indicateur": "Rentabilite de l'activite",
           "Definition": "Resultat net corrige rapporte au chiffre d'affaires.",
           "Source": "resultat",
-          "Formule": "(XI + VA + VB - VC - JG + KX - (JA + JB + JD + JF + JC + JE)) / (XB + KA + KB)"
+          "Formule": "Resultat net declare (XI NORMAL, KZC SMT) / (XB + KA + KB)"
         },
         {
           "Indicateur": "Taux de remuneration du capital",

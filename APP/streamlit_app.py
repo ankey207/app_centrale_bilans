@@ -24,6 +24,7 @@ from journal_par_thread import capturer_sorties
 import module_image_economique as imageeco
 import module_centrale_bilan_web as moteur
 from population_entreprises import CODE_ACTIVITE_NON_RENSEIGNEE, preparer_population
+from declarations_comptables import inspecter_coherence_declarations, messages_coherence_declarations
 
 
 APP_DIR = Path(__file__).resolve().parent
@@ -705,6 +706,11 @@ def output_filename(template_name: str, today: date | None = None) -> str:
     return f"{stem}_{current_date:%Y-%m-%d}.xlsx"
 
 
+@st.cache_data(max_entries=2, show_spinner=False)
+def avertissements_declarations(chemin: str, version_base: tuple[int, int], version_calcul: str = "rn_kzc_20261015"):
+    return messages_coherence_declarations(inspecter_coherence_declarations(chemin))
+
+
 def render_production_result(result: dict | None):
     if result is None:
         return
@@ -727,6 +733,8 @@ def render_production_result(result: dict | None):
             st.success("Images economiques produites avec succes.")
         else:
             st.success("Fichier Excel produit avec succes.")
+        for message in result.get("warnings", []):
+            st.warning("Contrôle du jeu de données complet : " + message)
         st.caption(f"Fichier disponible : {result['download_name']}")
         st.download_button(
             result["button_label"],
@@ -912,9 +920,15 @@ def render_production_tab():
                 else:
                     output_path = Path(produced_output_path) if produced_output_path else excel_path
                     is_zip = output_path.suffix.lower() == ".zip"
+                    try:
+                        info = db_path.stat()
+                        warnings = avertissements_declarations(str(db_path), (info.st_mtime_ns, info.st_size))
+                    except Exception as err:
+                        warnings = [f"Contrôle de cohérence des déclarations indisponible : {type(err).__name__}."]
                     st.session_state["production_result"] = {
                         "status": "incomplete" if isinstance(ok, moteur.ProductionIncomplete) else "success",
                         "errors": dict(ok.erreurs) if isinstance(ok, moteur.ProductionIncomplete) else {},
+                        "warnings": warnings,
                         "data": output_path.read_bytes(),
                         "download_name": output_path.name if produced_output_path else output_filename(excel_upload.name),
                         "mime_type": "application/zip" if is_zip else "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",

@@ -1,0 +1,12 @@
+{
+  "date_utc": "2026-10-16",
+  "tests_reussis": {
+    "centrale": 109,
+    "assistant": 47
+  },
+  "indicateurs_concordants": 37,
+  "ventilations_concordantes": 6,
+  "sources_protegees_inchangees": 6,
+  "modeles_slayer_conformes": 8,
+  "memoires_rn_conformes": true
+}
