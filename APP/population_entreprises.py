@@ -6,6 +6,15 @@ from __future__ import annotations
 CODE_ACTIVITE_NON_RENSEIGNEE = "NR00000"
 LIBELLE_ACTIVITE_NON_RENSEIGNEE = "Activité non renseignée"
 
+# Libellés de CTROL_ENT attendus par les productions par type de contrôle. La source
+# change selon l'exercice (« ENTREPRISE SOUS CONTROLE ... » en 2023, « ENTITE SOUS
+# CONTROLE ... » en 2024, parfois accentué) : la vue entreprise les y ramène par mot-clé.
+CONTROLES_ENTREPRISE = {
+    "PUBLIC": "ENTREPRISE SOUS CONTROLE PUBLIC",
+    "ETRANGER": "ENTREPRISE SOUS CONTROLE PRIVE ETRANGER",
+    "NATIONAL": "ENTREPRISE SOUS CONTROLE PRIVE NATIONAL",
+}
+
 
 def _identifiant(value: str) -> str:
     return '"' + value.replace('"', '""') + '"'
@@ -70,6 +79,12 @@ def preparer_population(connection) -> None:
                COD_SECT_ACTI
         FROM secteur_activite
     """)
+    colonnes = {ligne[0].upper() for ligne in connection.execute(f"DESCRIBE {source('entreprise')}").fetchall()}
+    controle = ""
+    if "CTROL_ENT" in colonnes:
+        texte = "strip_accents(upper(CAST(e.CTROL_ENT AS VARCHAR)))"
+        cas = " ".join(f"WHEN {texte} LIKE '%{mot}%' THEN '{libelle}'" for mot, libelle in CONTROLES_ENTREPRISE.items())
+        controle = f",\n            CASE {cas} ELSE e.CTROL_ENT END AS CTROL_ENT"
     connection.execute(f"""
         CREATE OR REPLACE TEMP VIEW entreprise AS
         SELECT e.* REPLACE (
@@ -78,7 +93,7 @@ def preparer_population(connection) -> None:
                     '{CODE_ACTIVITE_NON_RENSEIGNEE}') || '__NR') AS COD_CLS_ACTI,
             coalesce(a.COD_SECT_ACTI, s.COD_SECT_ACTI,
                 '{CODE_ACTIVITE_NON_RENSEIGNEE}') AS COD_SECT_ACTI,
-            d.COD_DIV_ACTI AS COD_DIV_ACTI
+            d.COD_DIV_ACTI AS COD_DIV_ACTI{controle}
         )
         FROM {source('entreprise')} e
         LEFT JOIN _population_classes a ON trim(e.COD_CLS_ACTI) = a.COD_CLS_ACTI

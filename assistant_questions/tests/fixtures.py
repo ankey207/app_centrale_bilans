@@ -25,14 +25,23 @@ SCHEMA = {
     "comp_charges": "GREF_REGCOM NO_CPTE MNT_CHRG_EXO MNT_CHRG_EXO_PRE",
     "ligne_comp_charges": "NO_CPTE LIB_CHRG CONSO_INTER",
     "note_28": "GREF_REGCOM REF_LIG PROV_DEB_EXO AUG_EXPL AUG_FINAN AUG_HAO DIM_EXPL DIM_FINAN DIM_HAO PROV_FIN_EXO",
-    "note_03c_t3": "GREF_REGCOM REF_LIG MNT_AMORT_DEB_EXO AUG_DOTA_EXO DIM_AMORT_ELT_SORTI DIM_REPRISE_AMORT DIM_VIRE_POST AMORT_TOT",
+    "note_03c_t3": "GREF_REGCOM REF_LIG MNT_AMORT_DEB_EXO AUG_DOTA_EXO DIM_AMORT_ELT_SORTI DIM_REPRISE_AMORT DIM_VIRE_POST AMORT_TOT COD_SYST",
 }
 
 
-def base_test(chemin=":memory:"):
+# Tables de données millésimées, comme dans la base : AN_EXO vaut l'exercice de test par défaut.
+TABLES_MILLESIMEES = {"actif", "passif", "resultat", "tft", "effectif_interne_salaire", "effectif_externe_facture",
+                      "note_13", "comp_charges", "note_28", "note_03c_t3"}
+EXERCICE_TEST = "2024"
+
+
+def base_test(chemin=":memory:", entreprise_millesimee=False):
     con = duckdb.connect(str(chemin))
     for table, champs in SCHEMA.items():
-        con.execute(f"CREATE TABLE {table} (" + ", ".join(f'"{c}" VARCHAR' for c in champs.split()) + ")")
+        colonnes = [f'"{c}" VARCHAR' for c in champs.split()]
+        if table in TABLES_MILLESIMEES or (table == "entreprise" and entreprise_millesimee):
+            colonnes.append(f"\"AN_EXO\" VARCHAR DEFAULT '{EXERCICE_TEST}'")
+        con.execute(f"CREATE TABLE {table} (" + ", ".join(colonnes) + ")")
     inserer(con, "activites", COD_CLS_ACTI="A01010101", LIB_CLS_ACTI="Classe test", COD_SECT_ACTI="A010101")
     inserer(con, "secteur_activite", COD_SECT_ACTI="A010101", LIB_SECT_ACTI="Activité test", COD_SDIV_ACTI="A0101")
     inserer(con, "sous_division_activite", COD_SDIV_ACTI="A0101", LIB_SDIV_ACTI="Groupe test", COD_DIV_ACTI="A01")
@@ -46,22 +55,32 @@ def inserer(con, table, **champs):
                 [str(v) if v is not None else None for v in champs.values()])
 
 
-def entreprise(con, identifiant, systeme="NORMAL", nom=None):
-    inserer(con, "entreprise", GREF_REGCOM=identifiant, SYS_PRAT=systeme,
-            NOM_ENT=nom or identifiant, COD_CLS_ACTI="A01010101", COD_SECT_ACTI="A010101")
+def entreprise(con, identifiant, systeme="NORMAL", nom=None, **autres):
+    champs = {"COD_CLS_ACTI": "A01010101", "COD_SECT_ACTI": "A010101", **autres}
+    inserer(con, "entreprise", GREF_REGCOM=identifiant, SYS_PRAT=systeme, NOM_ENT=nom or identifiant, **champs)
 
 
-def postes(con, identifiant, table, **montants):
+def postes(con, identifiant, table, exercice=EXERCICE_TEST, **montants):
     champ = "MNT_EXO" if table == "tft" else "MNT_NET_EXO"
     for code, montant in montants.items():
-        inserer(con, table, GREF_REGCOM=identifiant, REF_LIG=code, **{champ: montant})
+        inserer(con, table, GREF_REGCOM=identifiant, REF_LIG=code, AN_EXO=exercice, **{champ: montant})
 
 
-def effectif(con, identifiant, nombre):
-    inserer(con, "effectif_externe_facture", GREF_REGCOM=identifiant,
+def effectif(con, identifiant, nombre, exercice=EXERCICE_TEST):
+    inserer(con, "effectif_externe_facture", GREF_REGCOM=identifiant, AN_EXO=exercice,
             COD_CAT="YO", TOT_EFECT_EXT=nombre)
 
 
-def indicateurs(con, identifiant):
-    cur = con.execute("SELECT * FROM (" + connaissances.modele_indicateurs().sql + ") WHERE identifiant = ?", [identifiant])
+def indicateurs(con, identifiant, exercice=int(EXERCICE_TEST)):
+    cur = con.execute("SELECT * FROM (" + connaissances.modele_indicateurs().sql + ") WHERE identifiant = ? AND exercice = ?", [identifiant, exercice])
+    return dict(zip([c[0] for c in cur.description], cur.fetchone()))
+
+
+def ratios(con, identifiant, exercice=int(EXERCICE_TEST)):
+    cur = con.execute("SELECT * FROM (" + connaissances.modele_ratios_centrale().sql + ") WHERE identifiant = ? AND exercice = ?", [identifiant, exercice])
+    return dict(zip([c[0] for c in cur.description], cur.fetchone()))
+
+
+def ligne_entreprise(con, identifiant, exercice=int(EXERCICE_TEST)):
+    cur = con.execute("SELECT * FROM (" + connaissances.modele_entreprises().sql + ") WHERE identifiant = ? AND exercice = ?", [identifiant, exercice])
     return dict(zip([c[0] for c in cur.description], cur.fetchone()))

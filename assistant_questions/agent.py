@@ -17,10 +17,11 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import pandas as pd
-from openai import OpenAI
+from openai import APIConnectionError, APIStatusError, OpenAI
 from slayer.async_utils import run_sync
 from slayer.core.query import SlayerQuery
 from slayer.mcp.server import create_mcp_server
+from slayer.storage.document_loading import all_or_raise
 from slayer.storage.sqlite_storage import SQLiteStorage
 
 import config
@@ -28,6 +29,9 @@ import referentiel as ref
 
 LIMITE_LIGNES = 5000
 MAX_ETAPES = 14
+# Ordre de présentation des modèles dans le catalogue des instructions.
+ORDRE_MODELES = ["entreprises", "indicateurs_entreprises", "ratios_centrale", "effectifs_par_categorie",
+                 "postes_etats_financiers", "actionnaires", "charges_detaillees", "provisions_note28", "amortissements_note3c"]
 
 # Colonne code -> colonne libelle, pour presenter les valeurs de nomenclature par paires.
 PAIRES_CODE_LIBELLE = {
@@ -37,9 +41,18 @@ PAIRES_CODE_LIBELLE = {
     "pays_code": "pays", "code": "libelle", "compte": "libelle", "ligne": "libelle",
 }
 
-INSTRUCTIONS = f"""Tu es l'assistant d'analyse de la Centrale des bilans de Côte d'Ivoire (exercice {config.EXERCICE}).
-Tu aides des analystes à interroger les états financiers des entreprises en traduisant leurs questions en requêtes
-pour la couche sémantique SLayer.
+INSTRUCTIONS = f"""Tu es l'assistant d'analyse de la Banque des données financières (BDF) de Côte d'Ivoire.
+La BDF rassemble les états financiers SYSCOHADA déposés par les entreprises, pour un ou plusieurs exercices comptables.
+La Centrale des bilans et les images économiques sont des produits issus de la BDF : tu sais reproduire leurs indicateurs,
+mais tu n'es pas limité à ces produits. Tu aides des analystes à interroger la BDF en traduisant leurs questions
+en requêtes pour la couche sémantique SLayer.
+
+EXERCICES COMPTABLES
+- La base peut contenir plusieurs exercices ; les exercices disponibles sont indiqués dans le catalogue.
+- Chaque requête filtre un exercice (filtre "exercice = 2024") ou met exercice en dimension. Si l'utilisateur ne précise
+  pas l'exercice, prends le dernier exercice disponible et indique-le dans le résumé et le titre du tableau.
+- N'additionne jamais des montants et ne compte jamais des entreprises sur plusieurs exercices sans ventiler par exercice.
+- Évolution d'un exercice à l'autre : voir kb.exercices et la requête type kb.ex.evolution-ca.
 
 RÈGLE ABSOLUE DE CONFIDENTIALITÉ
 - Tu ne vois jamais les données et tu ne dois jamais en inventer : aucun chiffre, aucun nom d'entreprise, aucun classement.
@@ -50,21 +63,25 @@ RÈGLE ABSOLUE DE CONFIDENTIALITÉ
   (indicateur NULL si ses valeurs requises sont absentes, TFT et productivité réservés au NORMAL...). Elle ne contient aucun résultat.
 
 MÉTHODE
-1. Repère les modèles et les règles : outil catalogue, puis rechercher (mémoires métier, requêtes types, colonnes).
-2. Lis les règles métier pertinentes avec lire_memoires et la structure exacte avec decrire_modele.
+1. Le catalogue des modèles (colonnes et mesures exactes), l'index des mémoires métier et les requêtes types validées
+   figurent à la fin de ces instructions : ne les redemande pas. Pars de la requête type la plus proche s'il y en a une.
    N'utilise que des colonnes et mesures qui existent réellement.
-3. Pour filtrer sur un libellé ou un code (activité, division, type de contrôle, pays...), obtiens l'orthographe
-   exacte avec valeurs_possibles ; ne devine jamais un libellé.
-4. Appelle proposer_requete. Si SLayer refuse la requête, corrige-la d'après le message et propose-la de nouveau.
+2. Lis en un seul appel lire_memoires les règles métier utiles à la question (plusieurs identifiants à la fois).
+   decrire_modele, en lui passant les colonnes voulues, seulement si la définition exacte d'une colonne est nécessaire ;
+   rechercher seulement si rien ne correspond dans le catalogue.
+3. Code donné par l'utilisateur (C10, G47, A010101...) : filtre directement sur la colonne de code. valeurs_possibles
+   sert à retrouver un code ou l'orthographe exacte d'un libellé ; ne devine jamais un libellé.
+4. Quand plusieurs appels d'outils sont indépendants, fais-les dans la même réponse.
+5. Appelle proposer_requete. Si SLayer refuse la requête, corrige-la d'après le message et propose-la de nouveau.
    Une question peut demander plusieurs tableaux : propose-les dans l'ordre de lecture.
-5. Si la question porte sur une définition ou une méthode (et non sur des chiffres), réponds à partir des mémoires
+6. Si la question porte sur une définition ou une méthode (et non sur des chiffres), réponds à partir des mémoires
    sans proposer de requête. Si elle est ambiguë, choisis l'interprétation la plus courante et dis-le dans le résumé.
 
 SYNTAXE DES REQUÊTES SLAYER (objet JSON)
 - {{"source_model": "indicateurs_entreprises",
     "measures": [{{"formula": "sum(chiffre_affaires)", "name": "ca_total"}}, {{"formula": "count(chiffre_affaires)", "name": "entreprises_observees"}}],
     "dimensions": ["entreprises.division_code", "entreprises.division"],
-    "filters": ["entreprises.systeme_comptable = 'NORMAL'", "a_compte_resultat = true"],
+    "filters": ["exercice = 2024", "entreprises.systeme_comptable = 'NORMAL'", "a_compte_resultat = true"],
     "order": [{{"column": "ca_total", "direction": "desc"}}], "limit": 20}}
 - Les colonnes d'un modèle joint s'écrivent avec son nom : entreprises.activite, entreprises.type_controle...
   Le modèle indicateurs_entreprises (une ligne par entreprise) est le point de départ de la plupart des questions chiffrées.
@@ -76,18 +93,24 @@ SYNTAXE DES REQUÊTES SLAYER (objet JSON)
   et réutilisées comme source_model par les suivantes.
 - Sans mesure, les dimensions donnent les combinaisons distinctes ; pour lister des entreprises avec leurs indicateurs, mettre
   entreprises.identifiant ET entreprises.raison_sociale en dimensions, avec les indicateurs en mesures sum(...), un tri et une limite.
+  Une entreprise se nomme par sa raison sociale, jamais par son seul sigle.
   Deux entreprises homonymes doivent rester distinctes. Choisis un alias de mesure différent des noms des colonnes existantes.
+- Les 25 ratios du tableau « RATIOS » de la Centrale (et des images économiques) sont dans le modèle ratios_centrale :
+  sept statistiques par unité (avg, min, percentile p=0.25, 0.5 et 0.75, max, stddev_pop). Voir kb.ratios.
+  Feuilles de la synthèse et des images économiques : lire kb.synthese et kb.image-economique.
 - Une donnée absente est NULL, jamais zéro. Compte les valeurs disponibles avec count(colonne), pas avec la présence de l'état.
   Si aucune valeur n'est disponible, le tableau correspond à N/A. Les zéros explicitement renseignés restent valides.
+  Exception : ratios_centrale suit la convention des tableaux de la Centrale (composante non déclarée = 0).
 - Résultat net : utilise indicateurs_entreprises.resultat_net, issu uniquement de la table resultat.
   NORMAL = XI ; SMT = KZC directement, sans reconstitution ni condition sur KX. KZC égal à zéro reste valide.
   Sans donnée exploitable dans resultat, N/A. Le poste HB du passif ne remplace jamais ce résultat.
 - Salariés permanents : catégorie YF dans effectifs_par_categorie ; nationaux = les deux colonnes nationaux,
   non nationaux = les quatre colonnes UEMOA et hors UEMOA. YM désigne les permanents extérieurs, à distinguer.
   Conserve les montants et effectifs déclarés, sans recalculer les totaux ni réaffecter leurs écarts aux permanents.
-- Pour reproduire la feuille RepartitionCa, filtre chiffre_affaires >= 0 ; le CA global sans filtre inclut les CA négatifs.
-- Productivité : NORMAL seulement, XC observé et YO > 0 ; productivite_par_employe est en FCFA par personne.
-  Pour les millions FCFA de la maquette, diviser par 1000000. Pour le ratio des totaux, utiliser productivite_globale.
+- Répartitions par tranche (RepartitionCa, RepartitionEffectif, RepartitionResultat) : colonnes tranche_chiffre_affaires,
+  tranche_effectif et tranche_resultat_net, aux bornes de la maquette ; le CA global sans filtre inclut les CA négatifs.
+- Productivité : NORMAL seulement, XC observé et YO > 0 ; ratios_centrale.productivite_par_employe est en millions de FCFA
+  par personne, comme la maquette. Pour le ratio des totaux, la mesure productivite_globale est en FCFA par personne.
   Utilise également les mesures nommées marge_nette_globale et taux_valeur_ajoutee_global pour les ratios sur totaux :
   elles retiennent une population commune au numérateur et au dénominateur.
 - Documentation SLayer détaillée : lire_memoires(["help.queries", "help.aggregations", "help.transforms", "help.joins"]).
@@ -96,17 +119,17 @@ Réponds toujours en français, de façon concise et précise."""
 
 OUTILS = [
     {"type": "function", "function": {
-        "name": "catalogue",
-        "description": "Liste les modèles de la Centrale des bilans avec leur description, leurs mesures et leurs jointures.",
-        "parameters": {"type": "object", "properties": {}}}},
-    {"type": "function", "function": {
         "name": "rechercher",
         "description": "Recherche par le sens dans les mémoires métier, les requêtes types et les entités (modèles, colonnes, mesures). À utiliser avant de construire une requête.",
         "parameters": {"type": "object", "properties": {"question": {"type": "string", "description": "Mots-clés ou question en français."}}, "required": ["question"]}}},
     {"type": "function", "function": {
         "name": "decrire_modele",
-        "description": "Structure complète d'un modèle : colonnes (type, description), mesures (formule), jointures. Aucune donnée.",
-        "parameters": {"type": "object", "properties": {"modele": {"type": "string"}}, "required": ["modele"]}}},
+        "description": "Définition des colonnes d'un modèle (type, description), de ses mesures (formule) et de ses jointures. Aucune donnée.",
+        "parameters": {"type": "object", "properties": {
+            "modele": {"type": "string"},
+            "colonnes": {"type": "array", "items": {"type": "string"},
+                         "description": "Facultatif : seulement ces colonnes (recommandé, la description complète est longue)."}},
+            "required": ["modele"]}}},
     {"type": "function", "function": {
         "name": "lire_memoires",
         "description": "Texte complet de mémoires métier ou d'aide SLayer, par identifiant (ex. kb.effectifs, kb.agregats, help.queries).",
@@ -124,6 +147,18 @@ OUTILS = [
             "requete": {"type": ["object", "array"], "description": "Objet requête SLayer, ou liste d'objets pour une requête en plusieurs étapes."}},
             "required": ["titre", "resume", "requete"]}}},
 ]
+
+
+def exercice_lisible(tableau: pd.DataFrame) -> pd.DataFrame:
+    """La dimension de temps date_exercice revient en millisecondes depuis 1970 : on affiche l'année de l'exercice."""
+    for colonne in [c for c in tableau.columns if str(c).split(".")[-1].startswith("date_exercice")]:
+        valeurs = tableau[colonne]
+        dates = pd.to_datetime(valeurs, unit="ms", errors="coerce") if pd.api.types.is_numeric_dtype(valeurs) \
+            else pd.to_datetime(valeurs, errors="coerce")
+        tableau[colonne] = dates.dt.year.astype("Int64")
+        if "exercice" not in tableau.columns:
+            tableau = tableau.rename(columns={colonne: "exercice"})
+    return tableau
 
 
 @dataclass
@@ -158,7 +193,11 @@ class Assistant:
         self.storage = SQLiteStorage(db_path=str(config.STOCKAGE_SLAYER))
         self.mcp = create_mcp_server(storage=self.storage, _seed_help=False)
         self.engine = self.mcp._slayer_engine
-        self.client = OpenAI(api_key=config.DEEPSEEK_API_KEY, base_url=config.DEEPSEEK_BASE_URL)
+        # Un appel bloqué est abandonné après DEEPSEEK_DELAI_S secondes puis relancé (au plus DEEPSEEK_RELANCES fois).
+        self.client = OpenAI(api_key=config.DEEPSEEK_API_KEY, base_url=config.DEEPSEEK_BASE_URL,
+                             timeout=config.DEEPSEEK_DELAI_S, max_retries=config.DEEPSEEK_RELANCES)
+        # Instructions fixes pour toute la session : DeepSeek facture moins cher un début de requête déjà vu.
+        self.instructions = INSTRUCTIONS + "\n\n" + self.catalogue()
 
     # ------------------------------------------------------------------ outils SLayer (metadonnees seulement)
     def _outil_slayer(self, nom: str, arguments: dict) -> str:
@@ -166,7 +205,35 @@ class Assistant:
         return retour[1]["result"] if isinstance(retour, tuple) else str(retour)
 
     def catalogue(self) -> str:
-        return self._outil_slayer("models_summary", {"datasource_name": config.DATASOURCE})
+        """Catalogue condensé lu dans le stockage SLayer : modèles, colonnes, mesures, mémoires et requêtes types."""
+        modeles = all_or_raise(run_sync(self.storage.load_models(data_source=config.DATASOURCE)))
+        rang = {nom: i for i, nom in enumerate(ORDRE_MODELES)}
+        self.exercices = self.exercices_disponibles()
+        lignes = [f"EXERCICES DISPONIBLES DANS LA BASE : {', '.join(map(str, self.exercices)) or 'aucun'}"
+                  + (f" (dernier : {self.exercices[-1]})" if self.exercices else ""), "",
+                  "CATALOGUE DE LA COUCHE SÉMANTIQUE (noms exacts ; * = valeurs_possibles disponible)"]
+        for m in sorted(modeles, key=lambda m: (rang.get(m.name, len(rang)), m.name)):
+            listables = ref.COLONNES_NOMENCLATURE.get(m.name, [])
+            lignes.append(f"- {m.name} : {m.description or ''}")
+            lignes.append("  colonnes : " + ", ".join(c.name + ("*" if c.name in listables else "") for c in m.columns if not c.hidden))
+            if m.measures:
+                lignes.append("  mesures nommées : " + ", ".join(mm.name for mm in m.measures))
+            if m.joins:
+                lignes.append("  jointures : " + ", ".join(f"{j.target_model} (identifiant)" for j in m.joins))
+        memoires = sorted(run_sync(self.storage.list_memories()), key=lambda m: m.id)
+        lignes += ["", "MÉMOIRES MÉTIER (identifiant : sujet ; lire_memoires pour le texte complet)"]
+        # kb.ex.* : requêtes types, y compris celles en plusieurs étapes, gardées en texte faute d'objet requête.
+        exemple = [m.query is not None or m.id.startswith("kb.ex.") for m in memoires]
+        lignes += [f"- {m.id} : {m.description}" for m, ex in zip(memoires, exemple) if m.id.startswith("kb.") and not ex]
+        lignes += ["", "REQUÊTES TYPES VALIDÉES (à reprendre et adapter)"]
+        lignes += [f"- {m.id} : {m.learning}".replace("\n", " ") for m, ex in zip(memoires, exemple) if ex]
+        return "\n".join(lignes)
+
+    def exercices_disponibles(self) -> list[int]:
+        """Exercices présents dans le modèle entreprises (métadonnée, sans donnée d'entreprise)."""
+        r = run_sync(self.engine.execute(query={"source_model": "entreprises", "dimensions": ["exercice"],
+                                                "order": [{"column": "exercice", "direction": "asc"}], "limit": 100}))
+        return [int(v) for ligne in r.data for v in ligne.values() if v is not None]
 
     def rechercher(self, question: str) -> str:
         # L'analyseur plein texte de SLayer echoue sans message sur une apostrophe.
@@ -176,15 +243,28 @@ class Assistant:
         return json.dumps({"resultats": [{k: v for k, v in r.items() if k in utiles and v} for r in brut.get("results", [])]},
                           ensure_ascii=False, indent=1)
 
-    def decrire_modele(self, modele: str) -> str:
+    def decrire_modele(self, modele: str, colonnes: list[str] | None = None) -> str:
         m = run_sync(self.storage.get_model(modele, data_source=config.DATASOURCE))
         if m is None:
             return f"Modèle inconnu : {modele}."
         listables = ref.COLONNES_NOMENCLATURE.get(m.name, [])
-        lignes = [f"# {m.name}", m.description or "", "", "## Colonnes (nom | type | description)"]
+        visibles = [c for c in m.columns if not c.hidden]
+        if colonnes:
+            demandees = {c.split(".")[-1] for c in colonnes}
+            choisies = [c for c in visibles if c.name in demandees]
+            inconnues = sorted(demandees - {c.name for c in choisies})
+            lignes = [f"# {m.name} (colonnes demandées)"]
+            if inconnues:
+                lignes.append("Colonnes inexistantes dans ce modèle : " + ", ".join(inconnues))
+            visibles = choisies
+        else:
+            lignes = [f"# {m.name}", m.description or ""]
+        lignes += ["", "## Colonnes (nom | type | description)"]
         lignes += [f"- {c.name} | {getattr(c.type, 'value', c.type)} | {c.description or ''}"
                    + (" [valeurs_possibles disponible]" if c.name in listables else "")
-                   for c in m.columns if not c.hidden]
+                   for c in visibles]
+        if colonnes:
+            return "\n".join(lignes)
         if m.measures:
             lignes += ["", "## Mesures (nom = formule : description)"]
             lignes += [f"- {mm.name} = {mm.formula} : {mm.description or ''}" for mm in m.measures]
@@ -223,12 +303,12 @@ class Assistant:
 
     # ------------------------------------------------------------------ dialogue avec le modele
     def _executer_outil(self, nom: str, arguments: dict, requetes: list[RequeteProposee]) -> str:
-        if nom == "catalogue":
-            return self.catalogue()
+        if nom == "catalogue":  # ancien outil : le catalogue est désormais dans les instructions
+            return "Le catalogue figure déjà à la fin de tes instructions."
         if nom == "rechercher":
             return self.rechercher(arguments.get("question", ""))
         if nom == "decrire_modele":
-            return self.decrire_modele(arguments.get("modele", ""))
+            return self.decrire_modele(arguments.get("modele", ""), arguments.get("colonnes"))
         if nom == "lire_memoires":
             return self.lire_memoires(arguments.get("identifiants", []))
         if nom == "valeurs_possibles":
@@ -251,12 +331,24 @@ class Assistant:
     def repondre(self, question: str, historique: list[dict] | None = None, suivi=None) -> Reponse:
         """Fait travailler le modele sur la question ; renvoie son resume et les requetes validees (non executees)."""
         historique = list(historique or [])
-        messages = [{"role": "system", "content": INSTRUCTIONS}, *historique, {"role": "user", "content": question}]
+        messages = [{"role": "system", "content": self.instructions}, *historique, {"role": "user", "content": question}]
         requetes: list[RequeteProposee] = []
         trace: list[dict] = []
         texte = ""
         for _ in range(MAX_ETAPES):
-            reponse = self.client.chat.completions.create(model=config.DEEPSEEK_MODEL, messages=messages, tools=OUTILS)
+            try:
+                reponse = self.client.chat.completions.create(model=config.DEEPSEEK_MODEL, messages=messages, tools=OUTILS)
+            except (APIConnectionError, APIStatusError) as err:
+                # Délai dépassé, coupure ou surcharge persistants malgré les relances : on rend la main,
+                # avec les requêtes déjà validées. Une erreur de configuration (clé, modèle) remonte telle quelle.
+                if isinstance(err, APIStatusError) and err.status_code < 500 and err.status_code not in (408, 409, 429):
+                    raise
+                texte = (f"Le service DeepSeek n'a pas répondu ({type(err).__name__}) malgré {config.DEEPSEEK_RELANCES} "
+                         f"relance(s) de {config.DEEPSEEK_DELAI_S:.0f} s au plus. Réessayez dans un instant.")
+                if requetes:
+                    texte += " Les tableaux déjà validés sont affichés ci-dessous."
+                trace.append({"outil": "deepseek", "arguments": {}, "retour": texte})
+                break
             message = reponse.choices[0].message
             messages.append(message.model_dump(exclude_none=True))
             if not message.tool_calls:
@@ -295,4 +387,5 @@ class Assistant:
         tableau = pd.DataFrame(lignes, columns=r.columns)
         noms = [c.split(".")[-1] for c in r.columns]
         tableau.columns = noms if len(set(noms)) == len(noms) else r.columns
+        tableau = exercice_lisible(tableau)
         return Resultat(tableau, r.sql, None, tronque=sans_limite and len(r.data) > LIMITE_LIGNES)

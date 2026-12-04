@@ -68,7 +68,7 @@ class CalculsTest(unittest.TestCase):
         codes = ["ZA", "FA", "FB", "FC", "FD", "FE", "V", "ZB", "FF", "FG", "FH", "FI", "FJ", "ZC", "FK", "FL", "FM", "FN", "ZD", "FO", "FP", "FQ", "ZE", "ZF", "ZG", "ZH"]
         amounts = {"FA": 100, "FB": 10, "FC": 20, "FD": 30, "FE": 40}
         with duckdb.connect(self.database) as conn:
-            conn.execute("UPDATE entreprise SET CTROL_ENT='NATIONAL'")
+            conn.execute("UPDATE entreprise SET CTROL_ENT='ENTITE SOUS CONTROLE PRIVE NATIONAL'")
             for rank, code in enumerate(codes):
                 conn.execute("INSERT INTO ligne_tft (REF_LIG, RANG) VALUES (?, ?)", [code, str(rank)])
                 conn.execute("INSERT INTO tft (GREF_REGCOM, REF_LIG, MNT_EXO) VALUES ('E1', ?, ?)", [code, str(amounts.get(code, 0))])
@@ -90,7 +90,7 @@ class CalculsTest(unittest.TestCase):
     def test_tft_controle_aligne_variation_et_flux_operationnels(self):
         self.tft_fixture()
         book = self.book("DivisionsEntrepriseNational")
-        self.run_function(moteur.tft_selon_controle_entreprise, book, ["EntrepriseNational", "NATIONAL"])
+        self.run_function(moteur.tft_selon_controle_entreprise, book, ["EntrepriseNational", "ENTREPRISE SOUS CONTROLE PRIVE NATIONAL"])
         self.assertEqual(book.workbook.active["I147"].value, 100)
         self.assertEqual(book.workbook.active["I148"].value, 200)
         self.assertIsNone(book.workbook.active["I149"].value)
@@ -276,11 +276,163 @@ class CalculsTest(unittest.TestCase):
         self.assertEqual(sheet["C8"].value, 50)  # Marchandises / CA total.
         self.assertEqual(sheet["E8"].value, 100)  # Produits / XB NORMAL, prescrit par la maquette.
 
+    def test_repartition_va_en_montants_positifs(self):
+        with duckdb.connect(self.database) as conn:
+            montants = [("XC", 100), ("RK", -50), ("RS", -20), ("RM", -10), ("RL", -15), ("RO", -5)]
+            for rank, (ref, amount) in enumerate(montants):
+                conn.execute("INSERT INTO ligne_resultat (REF_LIG, RANG) VALUES (?, ?)", [ref, str(rank)])
+                conn.execute("INSERT INTO resultat (GREF_REGCOM, REF_LIG, MNT_NET_EXO) VALUES ('E1', ?, ?)", [ref, str(amount)])
+        book = self.book("RepartionVA")
+        book.workbook.create_sheet("CaStockageProduit")
+        self.run_function(moteur.repartition_va_CaStockageProduit, book)
+        sheet = book.workbook["RepartionVA"]
+        # Travail, État, capital, reconstitution, divers : montant puis part de la VA (100).
+        self.assertEqual([sheet[f"{c}9"].value for c in "BCDEFGHIJK"], [50, 50, 20, 20, 10, 10, 15, 15, 5, 5])
+
+    def test_classement_va_nomme_les_entreprises_par_leur_raison_sociale(self):
+        with duckdb.connect(self.database) as conn:
+            conn.execute("UPDATE entreprise SET NOM_ENT = 'ORANGE COTE D''IVOIRE SA', SIGLE_ENT = 'OCI' WHERE GREF_REGCOM = 'E1'")
+            self.enterprise(conn, "E2")
+            conn.execute("UPDATE entreprise SET SIGLE_ENT = 'SANS NOM' WHERE GREF_REGCOM = 'E2'")
+            conn.execute("INSERT INTO resultat (GREF_REGCOM, REF_LIG, MNT_NET_EXO) VALUES ('E1', 'XC', '100'), ('E2', 'XC', '50')")
+        book = self.book("Classement")
+        self.run_function(moteur.classement_VA, book)
+        sheet = book.workbook["Classement"]
+        self.assertEqual([sheet["B9"].value, sheet["B10"].value], ["ORANGE COTE D'IVOIRE SA", "SANS NOM"])
+
     def test_etat_et_capital_conservent_le_denominateur_xc_de_la_maquette(self):
         sheet = self.mixed_synthesis_book().workbook["RepartionVA"]
         self.assertEqual(sheet["N9"].value, 200)  # VA totale NORMAL + SMT.
         self.assertEqual(sheet["E9"].value, 20)  # RS / XC NORMAL.
         self.assertEqual(sheet["G9"].value, 10)  # RM / XC NORMAL.
+
+
+class NombresEntreprisesTest(unittest.TestCase):
+    """Blocs « Nombre d'entreprises concernées » des feuilles ACTIVITE, GROUPE et DIVISION."""
+
+    setUp = CalculsTest.setUp
+    enterprise = CalculsTest.enterprise
+    book = CalculsTest.book
+
+    def feuille_unite(self, nom):
+        book = self.book(nom)
+        sheet = book.workbook.active
+        for ligne, colonne in ((41, "C"), (80, "D"), (136, "D")):  # bilan, compte de résultat, TFT
+            sheet[f"{colonne}{ligne}"] = "Nombre d'entreprises concernées :"
+            sheet[f"{colonne}{ligne + 1}"] = "Entreprises utilisant le système comptable normal :"
+            sheet[f"{colonne}{ligne + 2}"] = "Entreprises utilisant le système comptable SMT  :"
+        sheet["E138"] = 505  # valeur résiduelle de la maquette, à remplacer
+        return book, sheet
+
+    def test_les_trois_blocs_sont_remplis(self):
+        book, sheet = self.feuille_unite("DIVISION A01")
+        self.assertEqual(moteur.ecrire_nombres_entreprises(book, "DIVISION A01", [7, 3, 4]), 3)
+        for cellules in (("D41", "D42", "D43"), ("E80", "E81", "E82"), ("E136", "E137", "E138")):
+            self.assertEqual([sheet[c].value for c in cellules], [7, 3, 4])
+
+    def test_libelle_fusionne(self):
+        book = self.book("Bilan")
+        sheet = book.workbook.active
+        sheet["A2"] = "Nombre d'entreprises concernées :"
+        sheet.merge_cells("A2:C2")
+        moteur.ecrire_nombres_entreprises(book, "Bilan", [7, 3, 4])
+        self.assertEqual([sheet[f"D{ligne}"].value for ligne in (2, 3, 4)], [7, 3, 4])
+
+    def test_unite_somme_ses_activites_comme_ses_tableaux(self):
+        with duckdb.connect(self.database) as conn:
+            conn.execute("INSERT INTO activites VALUES ('A01010201', 'Classe 2', 'A010102')")
+            conn.execute("INSERT INTO secteur_activite VALUES ('A010102', 'Activité 2', 'A0101')")
+            conn.execute("INSERT INTO entreprise (GREF_REGCOM, COD_CLS_ACTI, COD_SECT_ACTI, SYS_PRAT) VALUES "
+                         "('E2', 'A01010201', 'A010102', 'SMT'), ('E3', 'A01010201', 'A010102', 'S.M.T.'), "
+                         "('E4', '', '', 'NORMAL')")  # E4 : activité non renseignée, hors de toute unité
+        nombres = moteur.nombres_entreprises_par_activite(self.database, self.database)
+        self.assertEqual(moteur.repartition_systeme_comptable(nombres, ["A010101"]), [1, 1, 0])
+        self.assertEqual(moteur.repartition_systeme_comptable(nombres, ["A010101", "A010102"]), [3, 1, 2])
+        self.assertEqual(moteur.repartition_systeme_comptable(nombres, ["Z999999"]), [0, 0, 0])
+
+
+SEUIL = moteur.MINIMUM_ENTREPRISES_RENTABILITE
+
+
+class FortTauxRentabiliteTest(unittest.TestCase):
+    """Top 5 par groupe sectoriel retenu, classé sur EBE / total actif."""
+
+    # Mêmes base et classeur jetables que CalculsTest, sans rejouer ses tests.
+    setUp = CalculsTest.setUp
+    enterprise = CalculsTest.enterprise
+    book = CalculsTest.book
+    run_function = CalculsTest.run_function
+
+    def declarer(self, conn, code, activite, systeme="NORMAL", **montants):
+        conn.execute("INSERT INTO entreprise (GREF_REGCOM, COD_SECT_ACTI, SYS_PRAT) VALUES (?, ?, ?)", [code, activite, systeme])
+        for ref, montant in montants.items():
+            table = "actif" if ref in ("BZ", "GZ") else "resultat"
+            conn.execute(f"INSERT INTO {table} (GREF_REGCOM, REF_LIG, MNT_NET_EXO) VALUES (?, ?, ?)", [code, ref, str(montant)])
+
+    def produire(self):
+        with duckdb.connect(self.database) as conn:
+            conn.execute("""INSERT INTO secteur_activite VALUES
+                ('A010102', 'Culture
+                de  tubercules', 'A0101'), ('A010103', 'Petite activité', 'A0101'),
+                ('G450100', 'Automobiles', 'G4501'), ('G460100', 'Gros', 'G4601'), ('N770001', 'Location', 'N7700')""")
+            # A010101 : E1 existe déjà. E3 et les suivants n'ont pas de CA : ils n'entrent que dans EBE / total actif,
+            # au même taux de 15 % que l'activité, pour atteindre le seuil sans changer les ratios attendus.
+            for ref, montant in {"XD": 3e8, "BZ": 1e9, "XB": 3e9, "XI": 1.5e8}.items():
+                table = "actif" if ref == "BZ" else "resultat"
+                conn.execute(f"INSERT INTO {table} (GREF_REGCOM, REF_LIG, MNT_NET_EXO) VALUES ('E1', ?, ?)", [ref, str(montant)])
+            self.declarer(conn, "E2", "A010101", XD=1e8, BZ=1e9, XB=1e9, XI=5e7)
+            self.declarer(conn, "E3", "A010101", XD=2e8, BZ=2e9, XI=1e8)
+            for i in range(4, SEUIL + 1):
+                self.declarer(conn, f"E{i}", "A010101", XD=1.5e8, BZ=1e9)
+            for i in range(SEUIL):  # SMT : EBE = KX - (JA + JC) = 70.
+                self.declarer(conn, f"S{i}", "A010102", "SMT", KX=100, JA=20, JC=10, GZ=100, KA=200, KZC=50)
+            for i in range(SEUIL - 1):  # Une entreprise de moins que le seuil : jamais classée.
+                self.declarer(conn, f"P{i}", "A010103", XD=900, BZ=1000, XB=1000)
+            for i in range(SEUIL):
+                self.declarer(conn, f"V{i}", "G450100", XD=20, BZ=100, XB=100)
+                self.declarer(conn, f"G{i}", "G460100", XD=10, BZ=100, XB=100)
+                self.declarer(conn, f"L{i}", "N770001", XD=5, BZ=100)  # Sans chiffre d'affaires.
+                self.declarer(conn, f"X{i}", "INCONNUE", XD=99, BZ=100, XB=100)  # -> NR00000, qui commence aussi par N.
+        book = self.book("FortTauxRentabilite")
+        sheet = book.workbook.active
+        for groupe, premiere_ligne, _ in moteur.GROUPES_FORT_TAUX_RENTABILITE:  # Disposition de la maquette.
+            sheet[f"C{premiere_ligne - 1}"] = groupe
+            for rang in range(1, 6):
+                sheet[f"A{premiere_ligne + rang - 1}"] = rang
+        for row in range(6, 11):
+            for column in "BCDEFGH":
+                sheet[f"{column}{row}"] = "ancien"
+        self.run_function(moteur.FortTauxRentabilite, book)
+        return sheet
+
+    def test_activites_classees_sur_le_ratio_des_totaux(self):
+        sheet = self.produire()
+        self.assertEqual([sheet["B6"].value, sheet["C6"].value, sheet["H6"].value], ["A010102", "Culture de tubercules", SEUIL])
+        self.assertAlmostEqual(sheet["D6"].value, 0.70)
+        self.assertAlmostEqual(sheet["E6"].value, 0.35)
+        self.assertAlmostEqual(sheet["F6"].value, 0.25)
+        self.assertEqual([sheet["B7"].value, sheet["H7"].value], ["A010101", SEUIL])
+        self.assertAlmostEqual(sheet["D7"].value, 0.15)  # Entreprises sans CA comprises.
+        self.assertAlmostEqual(sheet["E7"].value, 0.10)  # 4e8 / 4e9, sans E3 faute de CA.
+        self.assertAlmostEqual(sheet["F7"].value, 0.05)
+        self.assertAlmostEqual(sheet["G7"].value, 2.0)  # CA moyen en milliards.
+        self.assertEqual((sheet["G7"].number_format, sheet["H7"].number_format), ("#,##0.00", "#,##0"))
+
+    def test_rangs_non_atteints_supprimes_et_rattachement_des_groupes(self):
+        sheet = self.produire()
+        contenu = [sheet[f"B{row}"].value or f"# {sheet[f'C{row}'].value}" for row in range(5, sheet.max_row + 1)]
+        self.assertEqual(contenu, [
+            "# Primaire", "A010102", "A010101",  # A010103 est sous le seuil.
+            "# Industrie & Extraction", "# BTP",
+            "# Commerce et réparation d'automobiles et de motocycles", "G450100",
+            "# Commerce de détail", "# Commerce de gros", "G460100",
+            "# Transports et logistique", "# Services à forte valeur ajoutée (SVA)", "# Immobilier",
+            "# Services opérationnels", "N770001",  # NR00000 n'est pas une activité de la section N.
+            "# Services sociaux marchands", "# Autres services marchands aux ménages",
+        ])
+        ligne = 5 + contenu.index("N770001")
+        self.assertEqual(sheet[f"A{ligne}"].value, 1)
+        self.assertEqual([sheet[f"{column}{ligne}"].value for column in "EFG"], ["N/A"] * 3)
 
 
 if __name__ == "__main__":

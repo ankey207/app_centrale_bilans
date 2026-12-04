@@ -230,7 +230,7 @@ CATEGORIES_EFFECTIF = {
 }
 
 # --- Codes de la fiche d'identification (NOTE 36 de la liasse) ---------------
-FORMES_JURIDIQUES = {  # dernier chiffre du code ; un premier chiffre à 1 = agrément prioritaire
+FORMES_JURIDIQUES = {  # seul le dernier chiffre du code compte : 13 designe la meme forme que 03
     "0": "Société anonyme (SA) à participation publique",
     "1": "Société anonyme (SA)",
     "2": "Société par actions simplifiée (SAS)",
@@ -252,10 +252,11 @@ TYPES_CONTROLE = {"PUBLIC": "Public", "ETRANGER": "Privé étranger", "NATIONAL"
 # communiquees au modele de langage : ce sont des codes et libelles de
 # reference, jamais des donnees d'entreprise (noms, villes, montants...).
 COLONNES_NOMENCLATURE = {
-    "entreprises": ["systeme_comptable", "type_controle", "forme_juridique_code", "forme_juridique", "regime_fiscal",
-                    "pays_siege_code", "pays_siege", "classe_activite_code", "classe_activite", "activite_code", "activite",
-                    "groupe_code", "groupe", "division_code", "division"],
-    "indicateurs_entreprises": ["pays_controle_code", "pays_controle", "zone_controle", "continent_controle"],
+    "entreprises": ["exercice", "systeme_comptable", "type_controle", "forme_juridique_code", "forme_juridique", "categorie_juridique",
+                    "regime_fiscal", "pays_siege_code", "pays_siege", "classe_activite_code", "classe_activite", "activite_code",
+                    "activite", "groupe_code", "groupe", "division_code", "division"],
+    "indicateurs_entreprises": ["pays_controle_code", "pays_controle", "zone_controle", "continent_controle", "taille_entreprise",
+                                "tranche_chiffre_affaires", "tranche_effectif", "tranche_resultat_net"],
     "postes_etats_financiers": ["etat", "systeme", "code", "libelle"],
     "effectifs_par_categorie": ["categorie_code", "categorie", "personnel"],
     "actionnaires": ["pays_code", "pays", "zone", "continent", "nature_parts"],

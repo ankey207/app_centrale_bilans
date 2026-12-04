@@ -105,6 +105,33 @@ class PopulationSQLTests(unittest.TestCase):
             self.assertEqual(original.execute("SELECT COUNT(*) FROM activites").fetchone()[0], 4)
             self.assertEqual(original.execute("SELECT COUNT(*) FROM secteur_activite").fetchone()[0], 2)
 
+    def test_type_de_controle_ramene_aux_libelles_des_productions(self):
+        # 2023 : « ENTREPRISE SOUS CONTROLE ... » ; 2024 : « ENTITE SOUS CONTROLE ... ».
+        with duckdb.connect(self.database) as connection:
+            connection.execute("ALTER TABLE entreprise ADD COLUMN CTROL_ENT VARCHAR")
+            connection.execute("""
+                UPDATE entreprise SET CTROL_ENT = CASE GREF_REGCOM
+                    WHEN 'K' THEN 'ENTITE SOUS CONTROLE PRIVE NATIONAL'
+                    WHEN 'F' THEN 'ENTREPRISE SOUS CONTROLE PRIVE NATIONAL'
+                    WHEN 'N' THEN 'Entité sous contrôle privé étranger'
+                    WHEN 'U' THEN 'ENTITE SOUS CONTROLE PUBLIC'
+                    WHEN 'C' THEN 'AUTRE' END
+            """)
+        connection, cursor = access.connexion_sql(self.database)
+        try:
+            self.assertEqual(connection.execute("SELECT GREF_REGCOM, CTROL_ENT FROM entreprise ORDER BY 1").fetchall(), [
+                ('C', 'AUTRE'), ('D', None),
+                ('F', 'ENTREPRISE SOUS CONTROLE PRIVE NATIONAL'), ('K', 'ENTREPRISE SOUS CONTROLE PRIVE NATIONAL'),
+                ('N', 'ENTREPRISE SOUS CONTROLE PRIVE ETRANGER'), ('U', 'ENTREPRISE SOUS CONTROLE PUBLIC'),
+            ])
+        finally:
+            cursor.close()
+            connection.close()
+        # Le filtre des productions par type de contrôle retrouve les deux libellés sources.
+        rows = access.lancement_scripts_sql(self.database, '', '', '', ['lt_ent_ctrl1.sql'],
+                                            replace=['type_controle_entreprise', 'ENTREPRISE SOUS CONTROLE PRIVE NATIONAL'])[0]
+        self.assertEqual(sorted(row[0] for row in rows), ['F', 'K'])
+
     def test_va_ranking_combines_all_lines_once_per_enterprise(self):
         with duckdb.connect(self.database) as connection:
             connection.execute("""

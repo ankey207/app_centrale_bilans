@@ -167,5 +167,37 @@ class RatiosConformiteTest(unittest.TestCase):
         self.assertEqual(self.ratios()[20], [0.0])
 
 
+    def test_ratios_de_charges_normal_positifs_malgre_le_signe_de_la_liasse(self):
+        with duckdb.connect(self.database) as conn:
+            self.amounts(conn, "resultat", {"XB": 1000, "XA": 200, "RA": -300, "RB": 20, "RC": -100, "RD": -10, "RE": -50,
+                                            "RH": -40, "RI": -30, "RJ": -20, "RK": -150})
+            self.amounts(conn, "actif", {"BB": 90})
+            self.amounts(conn, "passif", {"DJ": 60})
+        r = self.ratios()
+        self.assertEqual(r[8], [15.0])  # charges de personnel
+        self.assertEqual(r[9], [7.0])  # impôts : |RI| + |RH|
+        self.assertEqual(r[12], [2.0])  # autres charges
+        # Achats consommés = |RA| - RB + |RC| - RD = 300 - 20 + 100 + 10.
+        self.assertEqual(r[7], [39.0])
+        self.assertAlmostEqual(r[13][0], 100 * 200 / 280)  # marge / (|RA| - RB)
+        self.assertEqual(r[14], [72.0])  # stocks : 360 x 90 / (300 + 100 + 50)
+        self.assertEqual(r[16], [48.0])  # fournisseurs : 360 x 60 / 450
+
+    def test_ratios_de_charges_smt_positifs(self):
+        with duckdb.connect(self.database) as conn:
+            self.use_smt(conn)
+            self.amounts(conn, "resultat", {"KA": 500, "KB": 20, "JA": 200, "JB": 30, "JC": 60, "JD": 10, "JE": 5, "JF": 15, "VA": 8})
+            self.amounts(conn, "passif", {"HD": 20})
+        r = self.ratios()
+        self.assertAlmostEqual(r[8][0], 100 * 60 / 520)
+        self.assertAlmostEqual(r[7][0], 100 * (200 - 8) / 520)
+        self.assertAlmostEqual(r[12][0], 100 * (5 + 30 + 15) / 520)
+        self.assertEqual(r[16], [36.0])
+
+    def test_charge_non_declaree_reste_comptee_zero(self):
+        with duckdb.connect(self.database) as conn:
+            self.amounts(conn, "resultat", {"XB": 400, "RK": ""})
+        self.assertEqual(self.ratios()[8], [0.0])
+
 if __name__ == "__main__":
     unittest.main()

@@ -23,3 +23,7 @@ DATASOURCE = "centrale"
 DEEPSEEK_API_KEY = os.getenv("DEEPSEEK_API_KEY", "")
 DEEPSEEK_MODEL = os.getenv("DEEPSEEK_MODEL", "deepseek-v4-pro")
 DEEPSEEK_BASE_URL = os.getenv("DEEPSEEK_BASE_URL", "https://api.deepseek.com")
+# Délai maximal d'un appel au modèle, puis nombre de relances automatiques (délai dépassé, coupure
+# réseau, surcharge 429 ou erreur 5xx). Les appels normaux durent moins de 40 secondes.
+DEEPSEEK_DELAI_S = float(os.getenv("DEEPSEEK_DELAI_S", "90"))
+DEEPSEEK_RELANCES = int(os.getenv("DEEPSEEK_RELANCES", "2"))

@@ -69,6 +69,33 @@ def resultats_declares_sql() -> str:
     """
 
 
+def rentabilite_declaree_sql() -> str:
+    """CA, EBE, RN et total actif déclarés par entreprise, aux conventions de la maquette.
+
+    EBE = XD + VA + KX - (JA + JB + JC + JD + JE + JF) : XD en NORMAL, recettes
+    moins charges en SMT. Total actif = BZ + GZ. Sans XD ni KX, l'EBE reste NULL.
+    """
+    codes = ("XD","VA","KX","JA","JB","JC","JD","JE","JF","BZ","GZ")
+    pivot = ", ".join(f"sum(montant) FILTER(WHERE REF_LIG='{c}') AS \"{c}\"" for c in codes)
+    z = lambda c: f'coalesce(w."{c}", 0)'  # noqa: E731
+    charges = " + ".join(z(c) for c in ("JA","JB","JC","JD","JE","JF"))
+    return f"""
+        WITH lignes AS (
+            SELECT GREF_REGCOM, REF_LIG, {nombre_sql('MNT_NET_EXO')} AS montant
+            FROM (SELECT DISTINCT REF_LIG,GREF_REGCOM,MNT_BRUT_EXO,MNT_AMORT_DEPR_EXO,MNT_NET_EXO,MNT_NET_EXO_PRE,CODE_NOTE,COD_SYST FROM actif)
+            UNION ALL
+            SELECT GREF_REGCOM, REF_LIG, {nombre_sql('MNT_NET_EXO')} AS montant
+            FROM (SELECT DISTINCT GREF_REGCOM,REF_LIG,MNT_NET_EXO,MNT_NET_EXO_PRE,CODE_NOTE,COD_SYST FROM resultat)
+        ), w AS (SELECT GREF_REGCOM, {pivot} FROM lignes GROUP BY 1),
+        declares AS ({resultats_declares_sql()})
+        SELECT d.identifiant, d.activite_code, d.chiffre_affaires, d.resultat_net,
+               CASE WHEN w."XD" IS NOT NULL OR w."KX" IS NOT NULL
+                    THEN {z('XD')} + {z('VA')} + {z('KX')} - ({charges}) END AS excedent_brut_exploitation,
+               {bilan_declare_sql('BZ')} AS total_actif
+        FROM declares d LEFT JOIN w ON w.GREF_REGCOM=d.identifiant
+    """
+
+
 def contributions_ca_rn_sql() -> str:
     return f"""
         WITH valeurs AS ({resultats_declares_sql()}), contributions AS (
@@ -103,7 +130,10 @@ def resultat_net_par_entreprise(connection, controle=None) -> dict:
 
 
 def inspecter_coherence_declarations(chemin: str) -> list[dict]:
-    """Contrôles locaux, sans correction, nom d'entreprise ou identifiant retourné."""
+    """Contrôles locaux, sans correction, nom d'entreprise ou identifiant retourné.
+
+    Chaque contrôle porte sur une entreprise et un exercice : une base de la BDF peut en contenir plusieurs.
+    """
     import duckdb
 
     alertes = []
@@ -116,10 +146,10 @@ def inspecter_coherence_declarations(chemin: str) -> list[dict]:
             liste = ",".join("'"+c+"'" for c in enfants)
             nombre, sans_detail = connection.execute(f"""
                 WITH x AS (
-                    SELECT GREF_REGCOM, sum({nombre_sql(colonne)}) FILTER(WHERE COD_CAT='{parent}') AS declare,
+                    SELECT GREF_REGCOM, AN_EXO, sum({nombre_sql(colonne)}) FILTER(WHERE COD_CAT='{parent}') AS declare,
                         sum({nombre_sql(colonne)}) FILTER(WHERE COD_CAT IN ({liste})) AS detail
                     FROM (SELECT DISTINCT * FROM {table})
-                    WHERE GREF_REGCOM IN (SELECT GREF_REGCOM FROM entreprise) GROUP BY 1
+                    WHERE GREF_REGCOM IN (SELECT GREF_REGCOM FROM entreprise) GROUP BY 1, 2
                 ) SELECT count(*) FILTER(WHERE detail IS NOT NULL AND abs(declare-detail)>.01),
                          count(*) FILTER(WHERE detail IS NULL AND abs(declare)>.01)
                   FROM x WHERE declare IS NOT NULL
@@ -131,10 +161,10 @@ def inspecter_coherence_declarations(chemin: str) -> list[dict]:
         composants = " + ".join(f"coalesce(({nombre_sql(c)}),0)" for c in
                                   ("SAL_NAT_M","SAL_NAT_F","SAL_UEMOA_M","SAL_UEMOA_F","SAL_HORS_UEMOA_M","SAL_HORS_UEMOA_F"))
         nombre = connection.execute(f"""
-            SELECT count(DISTINCT GREF_REGCOM) FROM effectif_interne_salaire
+            SELECT count(*) FROM (SELECT DISTINCT GREF_REGCOM, AN_EXO FROM effectif_interne_salaire
             WHERE GREF_REGCOM IN (SELECT GREF_REGCOM FROM entreprise)
               AND {nombre_sql('TOT_SAL')} IS NOT NULL
-              AND abs(({nombre_sql('TOT_SAL')}) - ({composants}))>.01
+              AND abs(({nombre_sql('TOT_SAL')}) - ({composants}))>.01)
         """).fetchone()[0]
         if nombre:
             alertes.append({"type":"salaires","libelle":"salaires par origine et sexe","entreprises":nombre})
@@ -152,10 +182,10 @@ def inspecter_coherence_declarations(chemin: str) -> list[dict]:
             conditions.append(f'("{parent}" IS NOT NULL AND ({observe}) AND abs("{parent}"-({detail}))>.01)')
         nombre = connection.execute(f"""
             WITH lignes AS (
-                SELECT GREF_REGCOM,REF_LIG,{nombre_sql('MNT_NET_EXO')} AS montant
-                FROM (SELECT DISTINCT GREF_REGCOM,REF_LIG,MNT_NET_EXO,MNT_NET_EXO_PRE,CODE_NOTE,COD_SYST,MNT_BRUT_EXO,MNT_AMORT_DEPR_EXO FROM actif)
-            ), p AS (SELECT GREF_REGCOM,{pivot} FROM lignes
-                      WHERE GREF_REGCOM IN (SELECT GREF_REGCOM FROM entreprise) GROUP BY 1)
+                SELECT GREF_REGCOM,AN_EXO,REF_LIG,{nombre_sql('MNT_NET_EXO')} AS montant
+                FROM (SELECT DISTINCT GREF_REGCOM,AN_EXO,REF_LIG,MNT_NET_EXO,MNT_NET_EXO_PRE,CODE_NOTE,COD_SYST,MNT_BRUT_EXO,MNT_AMORT_DEPR_EXO FROM actif)
+            ), p AS (SELECT GREF_REGCOM,AN_EXO,{pivot} FROM lignes
+                      WHERE GREF_REGCOM IN (SELECT GREF_REGCOM FROM entreprise) GROUP BY 1, 2)
             SELECT count(*) FROM p WHERE {' OR '.join(conditions)}
         """).fetchone()[0]
         if nombre:

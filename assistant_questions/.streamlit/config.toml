@@ -1,0 +1,22 @@
+# Interface de l'assistant : même thème ANStat que l'application de production (APP/.streamlit/config.toml).
+# Placé à côté de app.py : il s'applique quel que soit le dossier de lancement.
+
+[server]
+# Accès réservé à ce poste : sans cette option, Streamlit serait joignable depuis le réseau
+# et exposerait les tableaux. Une option --server.address en ligne de commande reste prioritaire.
+address = "localhost"
+port = 8510
+
+[theme]
+base = "light"
+# Orange ANStat assombri pour un contraste suffisant sous le texte blanc des boutons (4,7:1).
+primaryColor = "#B35C00"
+backgroundColor = "#FFFFFF"
+secondaryBackgroundColor = "#F7F8F7"
+textColor = "#1C1C1C"
+linkColor = "#0C6B23"
+borderColor = "#D8DED9"
+baseRadius = "6px"
+buttonRadius = "4px"
+showWidgetBorder = true
+showSidebarBorder = true

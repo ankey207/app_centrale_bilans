@@ -4,12 +4,14 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import duckdb
 import pandas as pd
 from openpyxl import Workbook, load_workbook
 from openpyxl.utils.cell import range_boundaries
 
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "APP"))
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "APP"))
 import module_image_economique as image
 
 
@@ -113,6 +115,13 @@ class EconomicCommentsTests(unittest.TestCase):
         self.assertIn("42.75%", self.target["A2"].value)
         self.assertNotIn("42%", self.target["A2"].value)
 
+    def test_long_ratios_are_rounded_in_comment_but_not_in_cells(self):
+        self.fill_ratios(5.537444853563899)
+        image.populate_ratio_sheet(self.target, self.source, "Essai", "2023")
+        self.assertEqual(self.target["P11"].value, 5.537444853563899)
+        self.assertIn("moyen est de 5.54%", self.target["A2"].value)
+        self.assertNotIn("5.537", self.target["A2"].value)
+
     def test_productivity_label_discloses_normal_population_and_million_unit(self):
         image.populate_ratio_sheet(self.target, self.source, "Essai", "2024")
         self.assertIn("NORMAL", self.target["G68"].value or "")
@@ -165,6 +174,48 @@ class EconomicCommentsTests(unittest.TestCase):
         self.assertIn("capacité d'autofinancement est indisponible (N/A)", comment)
         self.assertEqual(comment.count("0 FCFA"), 2)
 
+    def fill_effectifs(self, total, cadres_internes):
+        # Source centrale -> EffectifSalaire : I8 -> N13, I31..I34 -> N50..N53, ligne 38 -> ligne 57.
+        self.source["I8"] = cadres_internes
+        for row, value in zip(range(9, 12), (5, 10, 20)):
+            self.source[f"I{row}"] = value
+        for row, value in zip(range(31, 35), (1, 2, 3, 4)):
+            self.source[f"I{row}"] = value
+        for column, value in zip("CDFHI", (60, 10, 5, 5, total)):
+            self.source[f"{column}38"] = value
+
+    def test_effectif_comment_is_unchanged_when_all_counts_are_available(self):
+        self.fill_effectifs(100, 15)
+        self.assertEqual(image.populate_effectif_sheet(self.target, self.source, "Essai", "2023"), 100)
+        self.assertEqual(self.target["A2"].value,
+                         "En 2023, l'activité Essai comptait un total de 100 employés. Les cadres représentaient 23 soit 23.0%, "
+                         "les techniciens 13 soit 13.0%, et les ouvriers constituaient la catégorie dominante. "
+                         "Les nationaux représentaient 70.0% et les femmes 20.0% de l'effectif.")
+
+    def test_effectif_na_total_is_reported_instead_of_failing(self):
+        self.fill_effectifs("N/A", 15)
+        self.assertEqual(image.populate_effectif_sheet(self.target, self.source, "Essai", "2023"), "N/A")
+        self.assertEqual(self.target["A2"].value, "En 2023, l'effectif total de l'activité Essai est indisponible (N/A).")
+
+    def test_effectif_na_line_counts_as_zero_when_total_is_declared(self):
+        # Ligne non remplie par aucune entreprise (ex. cadres supérieurs) : 0, le total reste la référence.
+        self.fill_effectifs(100, "N/A")
+        self.assertEqual(image.populate_effectif_sheet(self.target, self.source, "Essai", "2023"), 100)
+        self.assertEqual(self.target["A2"].value,
+                         "En 2023, l'activité Essai comptait un total de 100 employés. Les cadres représentaient 8 soit 8.0%, "
+                         "les techniciens 13 soit 13.0%, et les ouvriers constituaient la catégorie dominante. "
+                         "Les nationaux représentaient 70.0% et les femmes 20.0% de l'effectif.")
+
+    def test_bilan_na_totals_are_reported_instead_of_failing(self):
+        # Source -> BilanTFT : C61 -> H29, C74 -> H42, D68 -> L36, J68 -> K72, J60 -> K64, J74 -> K78.
+        for cell, value in {"C61": 40, "C74": "N/A", "D68": "N/A", "J68": 10, "J60": 30, "J74": 60}.items():
+            self.source[cell] = value
+        image.populate_bilan_sheet(self.target, self.source, "Essai", "2023")
+        comment = self.target["A1"].value
+        self.assertIn("actif immobilisé de 40 FCFA, soit N/A de l'actif total.", comment)
+        self.assertIn("fonds de roulement ressort à N/A FCFA.", comment)
+        self.assertIn("coefficient d'endettement est estimé à 50.0%.", comment)
+
     def test_legal_comment_excludes_total_and_absent_forms_when_counts_tie(self):
         self.populate_analysis(enterprises_fixture(), ["ABIDJAN", "AUTRES"])
         comment = self.target["A1"].value
@@ -188,6 +239,33 @@ class EconomicCommentsTests(unittest.TestCase):
         self.populate_analysis(entd, ["AUTRES"])
         self.assertNotIn("majoritairement", self.target["A41"].value)
         self.assertIn("6 FCFA", self.target["A41"].value)
+
+
+class LegalFormClassificationTests(unittest.TestCase):
+    def test_only_last_digit_of_legal_form_code_is_used(self):
+        expected = {
+            "01": "Société Anonyme", "11": "Société Anonyme", "02": "Société Anonyme", "12": "Société Anonyme",
+            "03": "SARL", "13": "SARL", "3": "SARL",
+            "09": "Entreprise individuelle", "19": "Entreprise individuelle",
+            "00": "Etablissement public", "10": "Etablissement public", "0": "Etablissement public",
+            "08": "Autres", "18": "Autres", None: "Autres",
+        }
+        with tempfile.TemporaryDirectory() as temp:
+            database = str(Path(temp) / "fixture.duckdb")
+            with duckdb.connect(database) as conn:
+                conn.execute((ROOT / "preparer_base_duckdb/create_required_duckdb_tables.sql").read_text(encoding="utf-8"))
+                conn.execute("INSERT INTO secteur_activite VALUES ('A010101', 'Activité', 'A0101')")
+                for number, code in enumerate(expected):
+                    conn.execute(
+                        "INSERT INTO entreprise (GREF_REGCOM, COD_SECT_ACTI, NOM_ENT, COD_FRM_JUR, SYS_PRAT) VALUES (?, 'A010101', ?, ?, 'NORMAL')",
+                        [f"E{number}", f"code {code}", code],
+                    )
+                    conn.execute("INSERT INTO resultat (GREF_REGCOM, REF_LIG, MNT_NET_EXO) VALUES (?, 'XB', '100')", [f"E{number}"])
+            enterprises = image.load_enterprises_from_duckdb(database, "activite")
+        forms = dict(zip(enterprises["NOM_ENT"], enterprises["Forme_Juridique"]))
+        self.assertEqual(forms, {f"code {code}": label for code, label in expected.items()})
+        # Chaque forme doit tomber sur une ligne existante du tableau 1 de la maquette.
+        self.assertTrue(set(forms.values()) <= set(image.LEGAL_ORDER))
 
 
 class EconomicTemplateLayoutTests(unittest.TestCase):
@@ -314,6 +392,16 @@ class EconomicWorkspaceTests(unittest.TestCase):
             self.assertEqual(len(workbook.sheetnames), 6)
         finally:
             workbook.close()
+
+    def test_wrong_template_fails_before_any_unit_is_computed(self):
+        wrong = self.root / "centrale.xlsx"
+        workbook = Workbook()
+        workbook.active.title = "DIVISION 01"
+        workbook.save(wrong)
+        workbook.close()
+        with self.assertRaisesRegex(ValueError, "« Analyse »"):
+            image.produire_images_economiques("unused.db", str(wrong), "division", ["01"], work_dir=self.workspace)
+        self.assertEqual(self.source_paths, [])
 
     def test_failure_preserves_supplied_workspace_but_removes_temporary_source(self):
         with patch.object(image, "populate_ratio_sheet", side_effect=RuntimeError("test failure")):

@@ -1,7 +1,6 @@
-"""Exercise the production page without running its navigation on import."""
+"""Exercise the Streamlit app through its real entry point and pages."""
 from __future__ import annotations
 
-import ast
 import gc
 import io
 import logging
@@ -10,33 +9,37 @@ import sys
 import tempfile
 import types
 import unittest
+from unittest.mock import patch
 import warnings
 import zipfile
 
 import duckdb
 from openpyxl import Workbook
+import streamlit as st
 from streamlit.testing.v1 import AppTest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-UI_PATH = ROOT / "APP" / "streamlit_app.py"
+APP_DIR = ROOT / "APP"
+ENTRYPOINT = APP_DIR / "streamlit_app.py"
+sys.path.insert(0, str(APP_DIR))
+import pilotage_production as pilotage  # noqa: E402
 
 
-def load_ui():
-    sys.path.insert(0, str(UI_PATH.parent))
-    tree = ast.parse(UI_PATH.read_text(encoding="utf-8-sig"), filename=str(UI_PATH))
-    # Keep the real helpers, imports and constants; omit page setup/navigation.
-    tree.body = [
-        node for node in tree.body
-        if isinstance(node, (ast.Import, ast.ImportFrom, ast.FunctionDef, ast.ClassDef))
-        or (isinstance(node, ast.Assign) and all(
-            isinstance(target, ast.Name) and target.id.isupper() for target in node.targets
-        ))
-    ]
-    module = types.ModuleType("_workflow_ui")
-    module.__file__ = str(UI_PATH)
-    exec(compile(tree, str(UI_PATH), "exec"), module.__dict__)
-    return module
+def workbook_bytes(sheet_names) -> bytes:
+    workbook = Workbook()
+    workbook.active.title = sheet_names[0]
+    for name in sheet_names[1:]:
+        workbook.create_sheet(name)
+    buffer = io.BytesIO()
+    workbook.save(buffer)
+    workbook.close()
+    return buffer.getvalue()
+
+
+def open_app() -> AppTest:
+    # The entry point renders its default page: Production.
+    return AppTest.from_file(str(ENTRYPOINT), default_timeout=30).run()
 
 
 class Upload(io.BytesIO):
@@ -54,8 +57,8 @@ class UploadLifecycleTests(unittest.TestCase):
         previous_tempdir = tempfile.tempdir
         tempfile.tempdir = self.directory.name
         self.addCleanup(setattr, tempfile, "tempdir", previous_tempdir)
-        self.ui = load_ui()
-        self.ui.st = types.SimpleNamespace(session_state={})
+        self.ui = pilotage
+        self.enterContext(patch.object(pilotage, "st", types.SimpleNamespace(session_state={})))
         self.paths = []
 
     def tearDown(self):
@@ -119,13 +122,13 @@ class ProductionPageTests(unittest.TestCase):
         with duckdb.connect(str(db_path)) as conn:
             conn.execute("CREATE TABLE fixture (value INTEGER)")
         self.db_upload = Upload(db_path.read_bytes(), "base.duckdb", "db-one")
-        self.excel_upload = Upload(b"untouched template", "template.xlsx", "excel-one")
-        self.ui = load_ui()
+        # Maquette de synthèse minimale : la production par défaut est « Synthese et analyse ».
+        self.template_bytes = workbook_bytes(pilotage.FEUILLES_SYNTHESE)
+        self.excel_upload = Upload(self.template_bytes, "template.xlsx", "excel-one")
+        self.ui = pilotage
         # Ces tests de cycle de vie utilisent une base sans liasse comptable.
-        self.ui.avertissements_declarations = lambda *args: []
-        fixture = types.ModuleType("_production_workflow_fixture")
-        fixture.ui = self.ui
-        fixture.uploads = {"Base DuckDB": self.db_upload, "Maquette Excel": self.excel_upload}
+        self.enterContext(patch.object(pilotage, "avertissements_declarations", lambda *args: []))
+        uploads = {"Base DuckDB": self.db_upload, "Maquette Excel": self.excel_upload}
 
         def produce(production, db_path, excel_path, *args):
             # The expensive business engine is replaced; its actual file side
@@ -148,16 +151,9 @@ class ProductionPageTests(unittest.TestCase):
                 return self.ui.moteur.ProductionIncomplete({"Bilan": "fixture block failure"}), "partial log", None, None, None
             return True, "completed log", None, None, None
 
-        fixture.produce = produce
-        sys.modules[fixture.__name__] = fixture
-        self.addCleanup(sys.modules.pop, fixture.__name__, None)
-        self.app = AppTest.from_string(
-            "from unittest.mock import patch\n"
-            "from _production_workflow_fixture import ui, uploads, produce\n"
-            "ui.run_production_with_tracking = produce\n"
-            "with patch.object(ui.st, 'file_uploader', side_effect=lambda label, **kwargs: uploads[label]):\n"
-            "    ui.render_production_tab()\n"
-        ).run()
+        self.enterContext(patch.object(pilotage, "run_production_with_tracking", produce))
+        self.enterContext(patch.object(st, "file_uploader", side_effect=lambda label, **kwargs: uploads[label]))
+        self.app = open_app()
         self.assertEqual(len(self.app.exception), 0)
 
     def tearDown(self):
@@ -167,7 +163,7 @@ class ProductionPageTests(unittest.TestCase):
             paths = state["test_production_paths"]
         except KeyError:
             paths = []
-        for key in list(state.filtered_state):
+        for key in list(state):
             del state[key]
         gc.collect()
         for path in paths:
@@ -195,7 +191,7 @@ class ProductionPageTests(unittest.TestCase):
         self.assertFalse(first_path.parent.exists())
         self.launch()
         self.assertEqual(self.app.session_state["test_input_templates"], [
-            b"untouched template", b"untouched template"
+            self.template_bytes, self.template_bytes
         ])
         second_path = Path(self.app.session_state["test_production_paths"][1])
         self.assertNotEqual(first_path, second_path)
@@ -235,7 +231,7 @@ class ProductionPageTests(unittest.TestCase):
         self.assertEqual(self.app.session_state["production_result"]["data"], b"produced workbook")
 
     def test_declaration_warnings_survive_rerun_and_allow_download(self):
-        self.ui.avertissements_declarations = lambda *args: ["Valeurs déclarées conservées"]
+        self.enterContext(patch.object(pilotage, "avertissements_declarations", lambda *args: ["Valeurs déclarées conservées"]))
         self.launch()
         self.app.run()
         self.assertEqual(len(self.app.warning),1)
@@ -285,7 +281,7 @@ class SelectionAndImageTrackingTests(unittest.TestCase):
                 VALUES ('E1', 'XB', '100', '2024'), ('E2', 'XB', '200', '2024');
             """)
         self.original_database = self.database.read_bytes()
-        self.ui = load_ui()
+        self.ui = pilotage
         template = Path(self.directory.name) / "template.xlsx"
         workbook = Workbook()
         workbook.active.title = "Analyse"
@@ -294,9 +290,7 @@ class SelectionAndImageTrackingTests(unittest.TestCase):
         workbook.save(template)
         workbook.close()
         self.original_template = template.read_bytes()
-        self.fixture = types.ModuleType("_selection_image_tracking_fixture")
-        self.fixture.ui = self.ui
-        self.fixture.uploads = {
+        self.uploads = {
             "Base DuckDB": Upload(self.original_database, "base.duckdb", "selection-db"),
             "Maquette Excel": Upload(self.original_template, "template.xlsx", "selection-excel"),
         }
@@ -315,36 +309,31 @@ class SelectionAndImageTrackingTests(unittest.TestCase):
             self.source_paths.append(source)
             return source
 
-        self.fixture.create_source = create_source
-        sys.modules[self.fixture.__name__] = self.fixture
-        self.addCleanup(sys.modules.pop, self.fixture.__name__, None)
+        self.create_source = create_source
         self.app = None
 
     def tearDown(self):
         if self.app is not None:
-            for key in list(self.app.session_state.filtered_state):
+            for key in list(self.app.session_state):
                 del self.app.session_state[key]
         gc.collect()
         self.assertEqual(self.database.read_bytes(), self.original_database)
 
     def page(self):
-        self.app = AppTest.from_string(
-            "from unittest.mock import patch\n"
-            "from _selection_image_tracking_fixture import ui, uploads, create_source\n"
-            "with patch.object(ui.st, 'file_uploader', side_effect=lambda label, **kwargs: uploads[label]), "
-            "patch.object(ui.imageeco, 'generate_centrale_source', side_effect=create_source):\n"
-            "    ui.render_production_tab()\n"
-        ).run()
+        self.enterContext(patch.object(st, "file_uploader", side_effect=lambda label, **kwargs: self.uploads[label]))
+        self.enterContext(patch.object(pilotage.imageeco, "generate_centrale_source", side_effect=self.create_source))
+        self.app = open_app()
         self.assertEqual(len(self.app.exception), 0)
         return self.app
 
     def test_activity_selection_includes_referenced_fallback_and_excludes_unknown_unit(self):
         app = self.page()
-        app.selectbox[0].select("Activites - detail").run()
-        app.radio[0].set_value("Activites specifiques").run()
-        self.assertEqual(app.multiselect[0].options, ["A010101", "A020103", "B030101"])
-        app.multiselect[0].select("A020103").run()
-        self.assertEqual(app.multiselect[0].value, ["A020103"])
+        app.selectbox(key="production_type").select("Activites - detail").run()
+        app.segmented_control(key="production_portee_activite").set_value("specifiques").run()
+        units = app.multiselect(key="production_unites_activite")
+        self.assertEqual(units.options, ["A010101", "A020103", "B030101"])
+        units.select("A020103").run()
+        self.assertEqual(app.multiselect(key="production_unites_activite").value, ["A020103"])
         self.assertEqual(len(app.exception), 0)
 
     def test_group_and_division_selectors_use_the_prepared_reference_codes(self):
@@ -386,7 +375,7 @@ class SelectionAndImageTrackingTests(unittest.TestCase):
             ("Image economique - Divisions", ["A01", "A02"]),
         ]:
             with self.subTest(production=production):
-                app.selectbox[0].select(production).run()
+                app.selectbox(key="production_type").select(production).run()
                 app.button(key="launch_production_button").click().run(timeout=15)
                 self.assertEqual(len(app.exception), 0)
                 result = app.session_state["production_result"]
@@ -399,7 +388,47 @@ class SelectionAndImageTrackingTests(unittest.TestCase):
                 for code in expected_codes:
                     self.assertTrue(any(f" {code})" in name for name in names), names)
                 self.assertTrue(all(not path.exists() for path in self.source_paths))
-                self.assertEqual(self.fixture.uploads["Maquette Excel"].getvalue(), self.original_template)
+                self.assertEqual(self.uploads["Maquette Excel"].getvalue(), self.original_template)
+
+
+class NavigationTests(unittest.TestCase):
+    PAGES = [
+        ("app_pages/production.py", "Paramètres de production"),
+        ("app_pages/documentation.py", "Documentation technique et fonctionnelle"),
+        ("app_pages/definitions_indicateurs.py", "Définition des indicateurs"),
+        ("app_pages/a_propos.py", "À propos"),
+    ]
+
+    @classmethod
+    def setUpClass(cls):
+        logger = logging.getLogger("streamlit.runtime.scriptrunner_utils.script_run_context")
+        previous_disabled = logger.disabled
+        logger.disabled = True
+        cls.addClassCleanup(setattr, logger, "disabled", previous_disabled)
+
+    def test_each_page_renders_its_content_without_error(self):
+        app = open_app()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.title[0].value, "Centrale de bilans et images économiques")
+        for page, heading in self.PAGES:
+            with self.subTest(page=page):
+                app.switch_page(page).run()
+                self.assertFalse(app.exception)
+                self.assertIn(heading, [element.value for element in [*app.header, *app.subheader]])
+                # Contenu présent : pas d'avertissement « Contenu indisponible ».
+                self.assertFalse(app.warning)
+                self.assertFalse([element.value for element in app.markdown if "<div" in element.value or "<p>" in element.value])
+                if page.endswith("definitions_indicateurs.py"):
+                    self.assertEqual(len(app.table), 5)
+
+    def test_interface_uses_native_elements_and_theme_instead_of_html_and_css(self):
+        sources = [ENTRYPOINT, APP_DIR / "pilotage_production.py", *sorted((APP_DIR / "app_pages").glob("*.py"))]
+        for source in sources:
+            with self.subTest(source=source.name):
+                text = source.read_text(encoding="utf-8")
+                for forbidden in ("unsafe_allow_html", "<style", "st.html(", "components.v1", "use_container_width"):
+                    self.assertNotIn(forbidden, text)
+        self.assertTrue((APP_DIR / ".streamlit" / "config.toml").is_file())
 
 
 if __name__ == "__main__":

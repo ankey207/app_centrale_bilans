@@ -15,6 +15,7 @@ import pandas as pd
 from openpyxl import Workbook, load_workbook
 from openpyxl.cell.cell import MergedCell
 from openpyxl.utils import column_index_from_string
+from openpyxl.utils.exceptions import InvalidFileException
 
 import module_centrale_bilan_web as centrale
 from population_entreprises import CODE_ACTIVITE_NON_RENSEIGNEE, preparer_population
@@ -57,6 +58,19 @@ RATIO_SOURCE_COLUMNS = ["E", "F", "G", "H", "I", "J", "K"]
 
 def zero_if_missing(value):
     return 0 if pd.isna(value) else value
+
+
+def nombre_disponible(value):
+    """Cellule vide : 0, comme zero_if_missing. Texte non numérique (« N/A » de la
+    centrale, donnée non déclarée) : None, la donnée est indisponible."""
+    if value is None or (isinstance(value, float) and pd.isna(value)):
+        return 0
+    nombre = pd.to_numeric(value, errors="coerce")
+    return None if pd.isna(nombre) else nombre
+
+
+def part_disponible(numerator, denominator, digits=1):
+    return "N/A" if numerator is None or denominator is None else f"{safe_pct(numerator, denominator, digits)}%"
 
 
 def normalize_city(value) -> str:
@@ -173,6 +187,27 @@ def clear_range(ws, start_row, end_row, start_col, end_col):
                 cell.value = None
 
 
+# Feuilles du modèle image économique remplies pour chaque unité.
+FEUILLES_MODELE = ("Analyse", "EffectifSalaire", "BilanTFT", "Ratio (2)", "ClassementVA", "ClassementCA")
+
+
+def verifier_modele(template_path: Path):
+    """Échoue immédiatement si le modèle n'est pas un modèle image économique, avant
+    le calcul de la première unité (plusieurs dizaines de secondes)."""
+    try:
+        workbook = load_workbook(template_path, read_only=True)
+        feuilles = workbook.sheetnames
+        workbook.close()
+    except (BadZipFile, InvalidFileException, KeyError, OSError, ValueError) as exc:
+        raise ValueError(f"Le modèle image économique est invalide: {template_path}") from exc
+    manquantes = [nom for nom in FEUILLES_MODELE if nom not in feuilles]
+    if manquantes:
+        raise ValueError(
+            "Le modèle chargé n'est pas un modèle image économique : feuilles absentes "
+            + ", ".join(f"« {nom} »" for nom in manquantes) + "."
+        )
+
+
 def require_sheet(workbook, sheet_name):
     if sheet_name not in workbook.sheetnames:
         raise KeyError(f"La feuille '{sheet_name}' est absente du modèle image économique.")
@@ -231,6 +266,9 @@ def load_enterprises_from_duckdb(database_path: str, niveau: str) -> pd.DataFram
 
     value = numeric_expr("r.MNT_NET_EXO")
     eff_value = numeric_expr("ext.TOT_EFECT_EXT")
+    # Seul le dernier chiffre du code de forme juridique (NOTE 36) compte :
+    # 13 designe la meme forme que 03 (SARL).
+    forme_chiffre = "CAST(TRY_CAST(e.COD_FRM_JUR AS DOUBLE) AS BIGINT) % 10"
     query = f"""
         WITH rn_source AS ({resultats_declares_sql()}), resultat_vars AS (
             SELECT
@@ -269,10 +307,12 @@ def load_enterprises_from_duckdb(database_path: str, niveau: str) -> pd.DataFram
             COALESCE(NULLIF(TRIM(CAST(e.NOM_ENT AS VARCHAR)), ''), CAST(e.GREF_REGCOM AS VARCHAR)) AS NOM_ENT,
             COALESCE(NULLIF(TRIM(CAST(e.SIGLE_ENT AS VARCHAR)), ''), COALESCE(NULLIF(TRIM(CAST(e.NOM_ENT AS VARCHAR)), ''), CAST(e.GREF_REGCOM AS VARCHAR))) AS SIGLE_ENT,
             CAST(e.VILLE_ENT AS VARCHAR) AS Ville,
+            -- Regroupement fixe impose par les lignes du tableau 1 de la maquette (LEGAL_ORDER).
             CASE
-                WHEN TRY_CAST(e.COD_FRM_JUR AS DOUBLE) IN (1, 2) THEN 'Société Anonyme'
-                WHEN TRY_CAST(e.COD_FRM_JUR AS DOUBLE) = 3 THEN 'SARL'
-                WHEN TRY_CAST(e.COD_FRM_JUR AS DOUBLE) = 9 THEN 'Entreprise individuelle'
+                WHEN {forme_chiffre} = 0 THEN 'Etablissement public'
+                WHEN {forme_chiffre} IN (1, 2) THEN 'Société Anonyme'
+                WHEN {forme_chiffre} = 3 THEN 'SARL'
+                WHEN {forme_chiffre} = 9 THEN 'Entreprise individuelle'
                 ELSE 'Autres'
             END AS Forme_Juridique,
             COALESCE(rv.XB, 0) + COALESCE(rv.KA, 0) + COALESCE(rv.KB, 0) AS Chiffre_Affaire,
@@ -430,13 +470,24 @@ def populate_effectif_sheet(ws, source_ws, label, exercice):
     write_rows_to_columns(ws, 33, EFFECTIF_SPREAD_COLUMNS, read_block(source_ws, 20, 26, "C", "I"))
     write_rows_to_columns(ws, 50, EFFECTIF_COLUMNS, read_block(source_ws, 31, 38, "C", "I"))
     write_rows_to_columns(ws, 50, EFFECTIF_GENDER_COLUMNS, read_block(source_ws, 31, 37, "J", "K"))
-    total = zero_if_missing(ws["N57"].value)
-    cadres = zero_if_missing(ws["N13"].value) + zero_if_missing(ws["N14"].value) + zero_if_missing(ws["N50"].value) + zero_if_missing(ws["N51"].value)
-    techniciens = zero_if_missing(ws["N52"].value) + zero_if_missing(ws["N15"].value)
-    ouvriers = zero_if_missing(ws["N53"].value) + zero_if_missing(ws["N16"].value)
-    femmes = zero_if_missing(ws["I57"].value) + zero_if_missing(ws["K57"].value) + zero_if_missing(ws["M57"].value)
-    nationaux = zero_if_missing(ws["H57"].value) + zero_if_missing(ws["I57"].value)
-    majoritaire = max([("Cadres", cadres), ("Techniciens", techniciens), ("Ouvriers", ouvriers)], key=lambda item: item[1])[0]
+    # Seul un total général « N/A » (aucun effectif déclaré) rend le commentaire indisponible. Le total
+    # déclaré, une ligne « N/A » est une ligne qu'aucune entreprise n'a remplie : elle compte pour 0,
+    # comme le fait le total (ex. personnel extérieur limité aux cadres).
+    total = nombre_disponible(ws["N57"].value)
+    if total is None:
+        ws["A2"] = f"En {exercice}, l'effectif total de l'activité {label} est indisponible (N/A)."
+        return "N/A"
+
+    def declare(*cellules):
+        return sum(nombre_disponible(ws[cellule].value) or 0 for cellule in cellules)
+
+    cadres = declare("N13", "N14", "N50", "N51")
+    techniciens = declare("N52", "N15")
+    ouvriers = declare("N53", "N16")
+    femmes = declare("I57", "K57", "M57")
+    nationaux = declare("H57", "I57")
+    categories = [("Cadres", cadres), ("Techniciens", techniciens), ("Ouvriers", ouvriers)]
+    majoritaire = max(categories, key=lambda item: item[1])[0]
     ws["A2"] = (
         f"En {exercice}, l'activité {label} comptait un total de {sepm(total)} employés. "
         f"Les cadres représentaient {sepm(cadres)} soit {safe_pct(cadres, total, 1)}%, les techniciens {sepm(techniciens)} "
@@ -458,13 +509,15 @@ def populate_bilan_sheet(ws, source_ws, label, exercice):
     bilan_j_rows = {row_number: values[0] for row_number, values in enumerate(read_block(source_ws, 140, 169, "I", "I"), start=140)}
     for target_row in BILAN_J_ROWS:
         ws[f"J{target_row}"] = bilan_j_rows[target_row + 1]
-    values = [zero_if_missing(ws["H29"].value), zero_if_missing(ws["H42"].value), zero_if_missing(ws["L36"].value), zero_if_missing(ws["K72"].value), zero_if_missing(ws["K64"].value), zero_if_missing(ws["K78"].value), zero_if_missing(ws["L42"].value)]
+    # Une valeur « N/A » de la centrale (total non déclaré) est rapportée comme telle, sans calcul.
+    values = [nombre_disponible(ws[cellule].value) for cellule in ("H29", "H42", "L36", "K72", "K64", "K78")]
+    bfr = None if values[2] is None or values[3] is None else values[2] - values[3]
     ws["A1"] = (
-        f"En {exercice}, l'activité {label} présente un actif immobilisé de {mont(values[0])} FCFA, "
-        f"soit {safe_pct(values[0], values[1], 2)}% de l'actif total. "
+        f"En {exercice}, l'activité {label} présente un actif immobilisé de {'N/A' if values[0] is None else mont(values[0])} FCFA, "
+        f"soit {part_disponible(values[0], values[1], 2)} de l'actif total. "
     )
-    append_text(ws, "A1", f"Le besoin en fonds de roulement ressort à {mont(values[2] - values[3])} FCFA. ")
-    append_text(ws, "A1", f"Le coefficient d'endettement est estimé à {safe_pct(values[4], values[5], 2)}%.")
+    append_text(ws, "A1", f"Le besoin en fonds de roulement ressort à {'N/A' if bfr is None else mont(bfr)} FCFA. ")
+    append_text(ws, "A1", f"Le coefficient d'endettement est estimé à {part_disponible(values[4], values[5], 2)}.")
     resultat = pd.to_numeric(ws["L129"].value, errors="coerce")
     resultat = None if pd.isna(resultat) else float(resultat)
     bilan_totals = (
@@ -513,6 +566,7 @@ def populate_ratio_sheet(ws, source_ws, label, exercice):
             return "N/A"
         if pd.isna(number):
             return "N/A"
+        number = round(number, 2)
         return f"{int(number) if number.is_integer() else number}%"
 
     values = [percentage_text(ws[cell].value) for cell in ("P11", "R11", "Z11", "P13", "P15", "R15", "Z15", "P80")]
@@ -691,6 +745,7 @@ def produire_images_economiques(
     template = Path(template_path)
     if not template.exists():
         raise FileNotFoundError(f"Modèle image économique introuvable: {template}")
+    verifier_modele(template)
 
     exercice = infer_exercice(database_path)
     labels = load_labels(niveau)

@@ -36,7 +36,7 @@ class ControleDonnees(unittest.TestCase):
 
     def test_absence_de_charge_extreme_ne_produit_pas_dalerte(self):
         con = base_test(self.base)
-        inserer(con, "comp_charges", GREF_REGCOM="test", NO_CPTE="RM", MNT_CHRG_EXO="1 234,50")
+        inserer(con, "comp_charges", GREF_REGCOM="test", NO_CPTE="RM", MNT_CHRG_EXO="1234.50")
         con.close()
         r = self.controle()
         self.assertEqual(r.nombre, 0)

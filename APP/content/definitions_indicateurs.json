@@ -1,5 +1,5 @@
 {
-  "intro_html": "<div class=\"doc-block\">\n            <h3>Principe general</h3>\n            <p>\n                Cette section documente les indicateurs produits par l'application et\n                les formules appliquees par le moteur. Les codes entre parentheses\n                correspondent aux variables SYSCOHADA ou aux colonnes lues dans la base\n                DuckDB. Pour les productions par Groupes et Divisions, les indicateurs\n                hors ratios sont obtenus par somme des valeurs des activites rattachees.\n                Pour les ratios, le calcul est fait au niveau entreprise, puis les\n                statistiques de synthese sont calculees sur la distribution des ratios.\n            </p>\n        </div>",
+  "intro_md": "### Principe general\n\nCette section documente les indicateurs produits par l'application et les formules appliquees par le moteur. Les codes entre parentheses correspondent aux variables SYSCOHADA ou aux colonnes lues dans la base DuckDB. Pour les productions par Groupes et Divisions, les indicateurs hors ratios sont obtenus par somme des valeurs des activites rattachees. Pour les ratios, le calcul est fait au niveau entreprise, puis les statistiques de synthese sont calculees sur la distribution des ratios.",
   "tabs": [
     {
       "key": "effectifs",
@@ -37,7 +37,7 @@
           "Formule": "COUNT DISTINCT GREF_REGCOM, filtre COD_CLS_ACTI LIKE code% et SYS_PRAT."
         }
       ],
-      "post_html": "<div class=\"doc-block\">\n    <p>\n        Pour les activites, le filtre est applique sur <code>COD_SECT_ACTI</code>\n        ou sur le prefixe de <code>COD_CLS_ACTI</code>. Pour les groupes et\n        divisions, l'application additionne les resultats des activites\n        composantes.\n    </p>\n</div>"
+      "post_md": "Pour les activites, le filtre est applique sur `COD_SECT_ACTI` ou sur le prefixe de `COD_CLS_ACTI`. Pour les groupes et divisions, l'application additionne les resultats des activites composantes."
     },
     {
       "key": "bilan",
@@ -125,15 +125,15 @@
         },
         {
           "Indicateur": "Charges de personnel",
-          "Definition": "Charges de personnel corrigees des reclassements utilises par l'application.",
+          "Definition": "Charges de personnel en montant positif (RK est negatif dans la liasse NORMAL, JC positif dans le SMT).",
           "Source": "resultat",
-          "Formule": "RK - JC."
+          "Formule": "|RK| + |JC|."
         },
         {
           "Indicateur": "Impots hors TVA/FNI/BIC",
-          "Definition": "Impots et taxes retenus dans les ratios de charges.",
+          "Definition": "Impots et taxes retenus dans les ratios de charges, en montant positif.",
           "Source": "resultat",
-          "Formule": "RI + RH - JD."
+          "Formule": "|RI| + |RH| + |JD|."
         }
       ]
     },
@@ -223,27 +223,27 @@
         },
         {
           "Indicateur": "Consommations intermediaires / CA HT",
-          "Definition": "Poids des achats consommes et consommations intermediaires dans le chiffre d'affaires.",
+          "Definition": "Poids des achats consommes et consommations intermediaires dans le chiffre d'affaires. Achats consommes = achats - variation de stocks. Les charges sont prises en valeur absolue : la liasse NORMAL les porte en negatif, et un ratio de charges negatif n'a pas de sens economique.",
           "Source": "resultat, comp_charges",
-          "Formule": "(CONSO_INTER + RA + RB + RC + RD - JA + VA) / (XB + KA + KB)"
+          "Formule": "(|CONSO_INTER| + |RA| - RB + |RC| - RD + |JA| - VA) / (XB + KA + KB)"
         },
         {
           "Indicateur": "Charges du personnel / CA HT",
-          "Definition": "Poids des charges de personnel dans le chiffre d'affaires.",
+          "Definition": "Poids des charges de personnel dans le chiffre d'affaires. Les charges sont prises en valeur absolue : la liasse NORMAL les porte en negatif, et un ratio de charges negatif n'a pas de sens economique.",
           "Source": "resultat",
-          "Formule": "(RK - JC) / (XB + KA + KB)"
+          "Formule": "(|RK| + |JC|) / (XB + KA + KB)"
         },
         {
           "Indicateur": "Impots hors TVA/FNI/BIC / CA HT",
-          "Definition": "Poids des impots retenus dans le chiffre d'affaires.",
+          "Definition": "Poids des impots retenus dans le chiffre d'affaires. Les charges sont prises en valeur absolue : la liasse NORMAL les porte en negatif, et un ratio de charges negatif n'a pas de sens economique.",
           "Source": "resultat",
-          "Formule": "(RI + RH - JD) / (XB + KA + KB)"
+          "Formule": "(|RI| + |RH| + |JD|) / (XB + KA + KB)"
         },
         {
           "Indicateur": "Frais financiers / CA HT",
           "Definition": "Poids des frais financiers dans le chiffre d'affaires.",
           "Source": "resultat, comp_charges",
-          "Formule": "(frais_RM + frais_JE) / (XB + KA + KB)"
+          "Formule": "(|frais_RM| + |frais_JE|) / (XB + KA + KB)"
         },
         {
           "Indicateur": "Amortissements - provisions / CA HT",
@@ -253,21 +253,21 @@
         },
         {
           "Indicateur": "Autres charges / CA HT",
-          "Definition": "Poids des autres charges dans le chiffre d'affaires.",
+          "Definition": "Poids des autres charges dans le chiffre d'affaires. Les charges sont prises en valeur absolue : la liasse NORMAL les porte en negatif, et un ratio de charges negatif n'a pas de sens economique.",
           "Source": "resultat",
-          "Formule": "(RJ - JE - JB - JF) / (XB + KA + KB)"
+          "Formule": "(|RJ| + |JE| + |JB| + |JF|) / (XB + KA + KB)"
         },
         {
           "Indicateur": "Taux de marge commerciale",
-          "Definition": "Marge commerciale rapportee aux marchandises revendues en l'etat.",
+          "Definition": "Marge commerciale rapportee au cout des marchandises revendues en l'etat (|RA| - RB en NORMAL, JA en SMT). La marge garde son signe.",
           "Source": "resultat",
-          "Formule": "(XA + KA + KB - JA + VA) / (RA + RB + JA)"
+          "Formule": "(XA + KA + KB - |JA| + VA) / (|RA| - RB + |JA|)"
         },
         {
           "Indicateur": "Importance des stocks en jours d'achat",
           "Definition": "Niveau des stocks exprime en jours d'achat.",
           "Source": "actif, resultat",
-          "Formule": "((BB + GB) * 360) / (RA + RC + RE - JA)"
+          "Formule": "((BB + GB) * 360) / (|RA| + |RC| + |RE| + |JA|)"
         },
         {
           "Indicateur": "Duree moyenne du credit client",
@@ -279,7 +279,7 @@
           "Indicateur": "Duree moyenne du credit fournisseur",
           "Definition": "Dettes fournisseurs exprimees en jours d'achat.",
           "Source": "passif, resultat",
-          "Formule": "((DJ + HD) * 360) / (RA + RC + RE - JA)"
+          "Formule": "((DJ + HD) * 360) / (|RA| + |RC| + |RE| + |JA|)"
         },
         {
           "Indicateur": "Rentabilite en capital",
@@ -330,7 +330,7 @@
           "Formule": "(YA + YH personnel ivoirien) / (YA + YH effectif total)"
         }
       ],
-      "pre_html": "<div class=\"doc-block\">\n    <h3>Mode de calcul des ratios</h3>\n    <p>\n        Chaque ratio est calcule entreprise par entreprise avec la fonction\n        <code>calcul(v1, v2)</code>. Cette fonction retourne un pourcentage\n        lorsque le ratio est de type taux. Les ratios exprimes en jours ou\n        en unites divisent ensuite le resultat par 100 lorsque le code le\n        prevoit. Pour chaque activite, groupe ou division, l'application\n        calcule ensuite : moyenne, minimum, premier quartile, mediane,\n        troisieme quartile, maximum et ecart-type population.\n    </p>\n</div>"
+      "pre_md": "#### Mode de calcul des ratios\n\nChaque ratio est calcule entreprise par entreprise avec la fonction `calcul(v1, v2)`. Cette fonction retourne un pourcentage lorsque le ratio est de type taux. Les ratios exprimes en jours ou en unites divisent ensuite le resultat par 100 lorsque le code le prevoit. Pour chaque activite, groupe ou division, l'application calcule ensuite : moyenne, minimum, premier quartile, mediane, troisieme quartile, maximum et ecart-type population."
     }
   ]
 }

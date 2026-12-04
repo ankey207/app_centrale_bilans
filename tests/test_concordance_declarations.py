@@ -147,9 +147,9 @@ class ConcordanceDeclarations(unittest.TestCase):
     def test_permanents_controle_conservent_les_declarations(self):
         self.effectifs()
         with duckdb.connect(self.database) as con:
-            con.execute("UPDATE entreprise SET CTROL_ENT='NATIONAL'")
+            con.execute("UPDATE entreprise SET CTROL_ENT='ENTITE SOUS CONTROLE PRIVE NATIONAL'")
         book=self.book("DivisionsEntrepriseNational")
-        self.run_function(moteur.effectif_selon_controle_entreprise,book,["EntrepriseNational","NATIONAL"])
+        self.run_function(moteur.effectif_selon_controle_entreprise,book,["EntrepriseNational","ENTREPRISE SOUS CONTROLE PRIVE NATIONAL"])
         s=book.workbook.active
         self.assertEqual(s["C13"].value+s["D13"].value,22)
         self.assertEqual([s[c].value for c in ("I12","I13","I35","I36","I38")],[30,25,10,8,40])
@@ -165,23 +165,23 @@ class ConcordanceDeclarations(unittest.TestCase):
 
     def test_bilan_controle_smt_seul_garde_total_declare(self):
         with duckdb.connect(self.database) as con:
-            con.execute("UPDATE entreprise SET SYS_PRAT='SMT',CTROL_ENT='NATIONAL'")
+            con.execute("UPDATE entreprise SET SYS_PRAT='SMT',CTROL_ENT='ENTITE SOUS CONTROLE PRIVE NATIONAL'")
             for table,ref,amount in [("actif","GA",15),("actif","GZ",70),("passif","HA",30),("passif","HZ",70)]:
                 con.execute(f"INSERT INTO {'ligne_actifs' if table=='actif' else 'ligne_passifs'} (REF_LIG) VALUES (?)",[ref])
                 con.execute(f"INSERT INTO {table} (GREF_REGCOM,REF_LIG,MNT_NET_EXO) VALUES ('E1',?,?)",[ref,str(amount)])
         book=self.book("DivisionsEntrepriseNational")
-        self.run_function(moteur.bilan_selon_controle_entreprise,book,["EntrepriseNational","NATIONAL"])
+        self.run_function(moteur.bilan_selon_controle_entreprise,book,["EntrepriseNational","ENTREPRISE SOUS CONTROLE PRIVE NATIONAL"])
         self.assertEqual(book.workbook.active["D74"].value,70)
         self.assertEqual(book.workbook.active["J74"].value,70)
 
     def test_rn_smt_sans_compte_resultat_est_na_meme_avec_hb(self):
         with duckdb.connect(self.database) as con:
-            con.execute("UPDATE entreprise SET SYS_PRAT='SMT',CTROL_ENT='NATIONAL'")
+            con.execute("UPDATE entreprise SET SYS_PRAT='SMT',CTROL_ENT='ENTITE SOUS CONTROLE PRIVE NATIONAL'")
             con.execute("INSERT INTO passif (GREF_REGCOM,REF_LIG,MNT_NET_EXO) VALUES ('E1','HB','7')")
         for fonction,feuille,args,cellule in [
             (moteur.resultat,"CompteResultat",[],"F48"),
             (moteur.resultat_secteur,"ACTIVITE A010101",[["A010101"]],"I125"),
-            (moteur.resultat_selon_controle_entreprise,"DivisionsEntrepriseNational",[["EntrepriseNational","NATIONAL"]],"I125"),
+            (moteur.resultat_selon_controle_entreprise,"DivisionsEntrepriseNational",[["EntrepriseNational","ENTREPRISE SOUS CONTROLE PRIVE NATIONAL"]],"I125"),
         ]:
             with self.subTest(production=fonction.__name__):
                 book=self.book(feuille)
@@ -347,13 +347,13 @@ class ConcordanceDeclarations(unittest.TestCase):
 
     def test_kzc_seul_est_exporte_sans_reconstitution(self):
         with duckdb.connect(self.database) as con:
-            con.execute("UPDATE entreprise SET SYS_PRAT='SMT',CTROL_ENT='NATIONAL'")
+            con.execute("UPDATE entreprise SET SYS_PRAT='SMT',CTROL_ENT='ENTITE SOUS CONTROLE PRIVE NATIONAL'")
             con.execute("INSERT INTO resultat (GREF_REGCOM,REF_LIG,MNT_NET_EXO) VALUES ('E1','KZC','31')")
             con.execute("INSERT INTO ligne_resultat (REF_LIG) VALUES ('KZC')")
         for fonction,feuille,args,cellule in [
             (moteur.resultat,"CompteResultat",[],"F48"),
             (moteur.resultat_secteur,"ACTIVITE A010101",[["A010101"]],"I125"),
-            (moteur.resultat_selon_controle_entreprise,"DivisionsEntrepriseNational",[["EntrepriseNational","NATIONAL"]],"I125"),
+            (moteur.resultat_selon_controle_entreprise,"DivisionsEntrepriseNational",[["EntrepriseNational","ENTREPRISE SOUS CONTROLE PRIVE NATIONAL"]],"I125"),
         ]:
             with self.subTest(production=fonction.__name__):
                 book=self.book(feuille)

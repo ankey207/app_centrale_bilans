@@ -106,6 +106,8 @@ TABLE_COLUMNS = {
 }
 
 
+# Colonnes de montants et d'effectifs : chargées telles que reçues. La base source est déjà apurée en amont ;
+# la migration ne corrige aucune valeur (une case vide devient NULL).
 NUMERIC_COLUMNS = {
     "MNT_BRUT_EXO", "MNT_AMORT_DEPR_EXO", "MNT_NET_EXO", "MNT_NET_EXO_PRE",
     "MNT_EXO", "MNT_EXO_PRE", "EFECT_NAT_M_INT", "EFECT_NAT_F_INT",
@@ -229,7 +231,7 @@ def read_csv(path: Path) -> pd.DataFrame:
             return pd.read_csv(path, sep=None, engine="python", encoding=encoding, **TEXT_READ_OPTIONS)
         except UnicodeDecodeError:
             continue
-    return pd.read_csv(path, sep=None, engine="python", encoding="latin1", **TEXT_READ_OPTIONS)
+    return pd.read_csv(path, sep=None, engine="python", encoding="utf-8-sig", **TEXT_READ_OPTIONS)
 
 
 def normalize_columns(df: pd.DataFrame) -> pd.DataFrame:
@@ -238,15 +240,6 @@ def normalize_columns(df: pd.DataFrame) -> pd.DataFrame:
         cleaned = str(col).strip().replace("\ufeff", "")
         rename[col] = cleaned.upper()
     return df.rename(columns=rename)
-
-
-def clean_numeric(series: pd.Series) -> pd.Series:
-    cleaned = series.astype(str).str.strip()
-    cleaned = cleaned.replace({"": None, "nan": None, "None": None, "NULL": None})
-    cleaned = cleaned.str.replace("\u00a0", "", regex=False)
-    cleaned = cleaned.str.replace(" ", "", regex=False)
-    cleaned = cleaned.str.replace(",", ".", regex=False)
-    return pd.to_numeric(cleaned, errors="coerce")
 
 
 def prepare_dataframe(df: pd.DataFrame, table: str) -> pd.DataFrame:
@@ -276,7 +269,7 @@ def prepare_dataframe(df: pd.DataFrame, table: str) -> pd.DataFrame:
 
     for col in expected:
         if col in NUMERIC_COLUMNS:
-            df[col] = clean_numeric(df[col])
+            df[col] = df[col].where(pd.notnull(df[col]), None)
         else:
             df[col] = df[col].where(pd.notnull(df[col]), None)
             df[col] = df[col].apply(lambda value: None if value is None else str(value).strip())

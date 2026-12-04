@@ -1,0 +1,17 @@
+# Thème ANStat de l'application (remplace l'ancienne feuille assets/style.css).
+# Placé à côté de streamlit_app.py : il s'applique quel que soit le dossier de lancement.
+
+[theme]
+base = "light"
+# Orange ANStat assombri : le #F39323 d'origine n'offre qu'un contraste de 2,3:1 sous le
+# texte blanc des boutons ; #B35C00 atteint 4,7:1 (seuil WCAG AA : 4,5:1).
+primaryColor = "#B35C00"
+backgroundColor = "#FFFFFF"
+secondaryBackgroundColor = "#F7F8F7"
+textColor = "#1C1C1C"
+linkColor = "#0C6B23"
+borderColor = "#D8DED9"
+baseRadius = "6px"
+buttonRadius = "4px"
+showWidgetBorder = true
+showSidebarBorder = true

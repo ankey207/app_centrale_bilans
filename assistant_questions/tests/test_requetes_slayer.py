@@ -83,11 +83,10 @@ class RequetesSlayer(unittest.IsolatedAsyncioTestCase):
         r = await self.engine.execute(query=query)
         row = {k.split(".")[-1]: v for k, v in r.data[0].items()}
         self.assertEqual(row["entreprises_observees"], 2)
-        self.assertEqual(row["moyenne"], 15)
-        self.assertEqual(row["mediane"], 15)
-        self.assertEqual(row["premier_quartile"], 12.5)
-        self.assertEqual(row["troisieme_quartile"], 17.5)
-        self.assertEqual(row["ecart_type"], 5)
+        # En millions de FCFA par personne, comme la maquette : 100 / 10 et 400 / 20 FCFA.
+        for nom, attendu in [("moyenne", 15), ("mediane", 15), ("premier_quartile", 12.5), ("troisieme_quartile", 17.5), ("ecart_type", 5)]:
+            with self.subTest(statistique=nom):
+                self.assertAlmostEqual(row[nom] * 1e6, attendu)
 
     async def test_exemple_permanents_conserve_la_nationalite_de_yf(self):
         con=__import__("duckdb").connect(str(self.base))
@@ -132,7 +131,7 @@ class RequetesSlayer(unittest.IsolatedAsyncioTestCase):
         r = await self.engine.execute(query=query)
         row = {k.split(".")[-1]: v for k, v in r.data[0].items()}
         self.assertEqual(row["entreprises_observees"], 1)
-        self.assertEqual(row["moyenne"], 10)
+        self.assertAlmostEqual(row["moyenne"] * 1e6, 10)
         self.assertEqual(row["ecart_type"], 0)
 
     async def test_statistiques_smt_seules_indisponibles(self):
@@ -143,6 +142,38 @@ class RequetesSlayer(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(row["entreprises_observees"], 0)
         for nom in ["moyenne", "mediane", "minimum", "maximum", "ecart_type"]:
             self.assertIsNone(row[nom])
+
+    async def test_part_de_marche_du_top_n_en_deux_etapes(self):
+        con = __import__("duckdb").connect(str(self.base))
+        con.execute("UPDATE resultat SET MNT_NET_EXO = '300' WHERE GREF_REGCOM = 'b' AND REF_LIG = 'XB'")
+        con.execute("UPDATE resultat SET MNT_NET_EXO = '60' WHERE GREF_REGCOM = 'smt' AND REF_LIG = 'KA'")
+        con.close()
+        # CA : 1000, 300, 100, 60 ; l'entreprise sans CA ne compte pas.
+        r = await self.engine.execute(query=connaissances.PART_MARCHE_TOP)
+        row = {k.split(".")[-1]: v for k, v in r.data[0].items()}
+        self.assertAlmostEqual(row["part_top_3"], 100 * 1400 / 1460)
+        self.assertAlmostEqual(row["part_top_5"], 100)
+        self.assertEqual(row["entreprises"], 5)
+
+    async def test_evolution_d_un_exercice_a_l_autre(self):
+        con = __import__("duckdb").connect(str(self.base))
+        for ident, ca in [("a", 50), ("b", 50), ("sans_xc", 500)]:
+            postes(con, ident, "resultat", exercice="2023", XB=ca)
+        con.close()
+        query = next(q for ident, _, q in connaissances.REQUETES_TYPES if ident == "kb.ex.evolution-ca")
+        r = await self.engine.execute(query=query)
+        lignes = [{k.split(".")[-1]: v for k, v in ligne.items()} for ligne in r.data]
+        self.assertEqual([ligne["ca"] for ligne in lignes], [600, 1300])  # 2023 puis 2024 (dont la SMT)
+        self.assertIsNone(lignes[0]["evolution_ca_pct"])
+        self.assertAlmostEqual(lignes[1]["evolution_ca_pct"], 100 * (1300 / 600 - 1))
+
+    async def test_requetes_types_filtrees_sur_l_exercice(self):
+        for ident, _, query in connaissances.REQUETES_TYPES:
+            with self.subTest(requete=ident):
+                if ident in connaissances.EVOLUTIONS:
+                    self.assertNotIn("filters", query)
+                else:
+                    self.assertEqual(query["filters"][0], f"exercice = {connaissances.EXERCICE_EXEMPLE}")
 
     async def test_ratios_globaux_denominateur_nul_restent_indisponibles(self):
         # Exerce les vraies formules enregistrées, avec des contributions contrôlées.

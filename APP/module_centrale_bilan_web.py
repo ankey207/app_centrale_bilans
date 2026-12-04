@@ -46,9 +46,10 @@ import numpy as np
 import os
 import gc
 from pathlib import Path
-from declarations_comptables import fusion_bilan_declare, resultat_net_par_activite, resultat_net_par_entreprise, CODES_ACTIF, CODES_PASSIF
+from declarations_comptables import fusion_bilan_declare, rentabilite_declaree_sql, resultat_net_par_activite, resultat_net_par_entreprise, CODES_ACTIF, CODES_PASSIF
 from population_entreprises import (
     CODE_ACTIVITE_NON_RENSEIGNEE,
+    CONTROLES_ENTREPRISE,
     preparer_population,
 )
 from excel_openpyxl import (
@@ -57,6 +58,7 @@ from excel_openpyxl import (
     insert_in_excel as openpyxl_insert_in_excel,
     ouvrir_fichier_excel as openpyxl_ouvrir_fichier_excel,
     save_fichier as openpyxl_save_fichier,
+    set_cell_value,
 )
 
 
@@ -106,6 +108,17 @@ def _rn_declares(serveur_name, bd_name, fonction, controle=None):
     with duckdb.connect(chemin, read_only=True) as connection:
         preparer_population(connection)
         return fonction(connection, controle)
+
+
+def _requete_population(serveur_name, bd_name, requete):
+    """Exécute une requête dans la population de production et renvoie un DataFrame."""
+    chemin = serveur_name or bd_name
+    session = Acces_sql._current_session()
+    if session is not None:
+        return session.get_connection(chemin).execute(requete).fetchdf()
+    with duckdb.connect(chemin, read_only=True) as connection:
+        preparer_population(connection)
+        return connection.execute(requete).fetchdf()
 
 
 def somme_declarations(valeurs):
@@ -374,8 +387,17 @@ def get_value(v:dict,x:str):
             resultat=0
     return(resultat)
 
+def charges_absolues(v:dict,*codes:str):
+    '''
+    Somme de charges en valeur absolue. La liasse NORMAL porte ses charges (R*) en négatif,
+    le SMT (J*) et l'état complémentaire des charges en positif : un ratio de charges négatif
+    n'a pas de sens économique. Les variations de stocks (RB, RD, VA) ne passent pas par
+    cette fonction, elles gardent leur signe.
+    '''
+    return sum(abs(get_value(v,code)) for code in codes)
+
 def calcul(v1,v2):
-    
+
     """
     Cette fonction permet de calculer un pourcentage
     """
@@ -426,6 +448,7 @@ def centrale_synthese_analyse(serveur_name:str,user:str,password:str,bd_name:str
         ("Production du Tableau des effectifs et salaires selon l'origine du personnel en cours...","Effectifs et salaires par origine",effectif_salaire_par_origine),
         ("Production de la répartition des entreprises selon les effectifs en cours...","Répartition selon les effectifs",RepartitionEffectif),
         ("Production de la répartition du Chiffre d'Affaire et du Résultat Net en cours...","Répartition CA / résultat net",Chiffre_affaire_resultat_net_repartition),
+        ("Production des activités à fort taux de rentabilité en cours...","Activités à fort taux de rentabilité",FortTauxRentabilite),
     ]
 
     # Création des tableaux 
@@ -488,8 +511,9 @@ def centrale_secteur(serveur_name:str,user:str,password:str,bd_name:str,name_fil
         print("Production des Tableaux des Flux de TRésorerie (TFT) en cours...")
         tft_secteur(serveur_name,user,password,bd_name,fichier_secteur,les_secteurs_consideres)
         print("Production des Tableaux des Flux de TRésorerie (TFT) terminée")
+        nombres_par_activite=nombres_entreprises_par_activite(serveur_name,bd_name)
         for code_secteur in les_secteurs_consideres:
-            nombre_entreprise_pour_secteur_ou_division(serveur_name,user,password,bd_name,fichier_secteur,"ACTIVITE"+" "+f"{code_secteur}",[41,42,43,81,82,83],["E","F"],code_secteur)
+            ecrire_nombres_entreprises(fichier_secteur,"ACTIVITE"+" "+f"{code_secteur}",repartition_systeme_comptable(nombres_par_activite,[code_secteur]))
         print("les tableaux suivants sont produits pour les secteurs retenus: bilan,resultat,tft,effectif_salaire")
 
         # production des ratios
@@ -573,26 +597,22 @@ def centrale_division(
             return False
     production_divisions_specifiques=bool(divisions_selectionnees)
             
-    # nombre d'entreprise SMT  et Normal pour chaque division
-    for code_division in dict_data.keys():
-        nombre_entreprise_pour_secteur_ou_division(serveur_name,user,password,bd_name,fichier_division,prefixe_feuille+" "+f"{code_division}",[41,42,43,80,81,82],["E","F"],code_division)
+    # Nombre d'entreprises (total, NORMAL, SMT) de chaque unité : somme de ses activités, comme ses tableaux.
+    nombres_par_activite=nombres_entreprises_par_activite(serveur_name,bd_name)
+    for code_division,activites_unite in dict_data.items():
+        ecrire_nombres_entreprises(fichier_division,prefixe_feuille+" "+f"{code_division}",repartition_systeme_comptable(nombres_par_activite,activites_unite))
 
-    les_ctrl={'ENTREPRISE SOUS CONTROLE PRIVE ETRANGER':"EntrepriseEntranger",'ENTREPRISE SOUS CONTROLE PRIVE NATIONAL':"EntrepriseNational",'ENTREPRISE SOUS CONTROLE PUBLIC':"EntreprisePublic"}
+    # Libellés normalisés par la vue entreprise, quel que soit le libellé source de l'exercice.
+    les_ctrl={CONTROLES_ENTREPRISE["ETRANGER"]:"EntrepriseEntranger",CONTROLES_ENTREPRISE["NATIONAL"]:"EntrepriseNational",CONTROLES_ENTREPRISE["PUBLIC"]:"EntreprisePublic"}
 
     if controles_actifs and not production_divisions_specifiques:
         for ctrl in les_ctrl.keys():
 
             scripts=['lt_ent_ctrl1.sql']
             resultats_req=Acces_sql.lancement_scripts_sql(serveur_name,user,password,bd_name,scripts,replace=['type_controle_entreprise',ctrl])
-            systeme=[ligne[2] for ligne in resultats_req[0]]
-            systeme=[ele for ele in systeme if ele in ["NORMAL","S.M.T.","SMT"]]
-            try:
-                esp=systeme.count('SMT')
-                        
-            except:
-                esp=0
-                        
-            nombre_entreprise_pour_secteur_ou_division(serveur_name,user,password,bd_name,fichier_division,f"Divisions{les_ctrl.get(ctrl)}",[41,42,43,80,81,82],["E","F"],ctrl,data=[len(systeme),systeme.count("NORMAL"),systeme.count("S.M.T.")+esp])
+            systemes=[str(ligne[2] or "").strip().upper().replace(".","") for ligne in resultats_req[0]]
+            normal,smt=systemes.count("NORMAL"),systemes.count("SMT")
+            ecrire_nombres_entreprises(fichier_division,f"Divisions{les_ctrl.get(ctrl)}",[normal+smt,normal,smt])
 
     if type_production==None:
 
@@ -1034,9 +1054,10 @@ def production_details_secteur(serveur_name:str,user:str,password:str,bd_name:st
             return False
     print(f"Secteurs retenus pour la production: {', '.join(les_secteurs_consideres)}")
 
+    nombres_par_activite=nombres_entreprises_par_activite(serveur_name,bd_name)
     for code_secteur in les_secteurs_consideres:
-        nombre_entreprise_pour_secteur_ou_division(serveur_name,user,password,bd_name,fichier_secteur,"ACTIVITE"+" "+f"{code_secteur}",[41,42,43,80,81,82],["E","F"],code_secteur)
-    
+        ecrire_nombres_entreprises(fichier_secteur,"ACTIVITE"+" "+f"{code_secteur}",repartition_systeme_comptable(nombres_par_activite,[code_secteur]))
+
     try:
         if type_production=='effectif':
             print("Production des tableaux effectifs et masse salriales en cours...")
@@ -1101,22 +1122,50 @@ def nombre_entreprise(serveur_name:str,user:str,password:str,bd_name:str,fichier
         insert_in_excel(fichier,nombres[i],feuille,lignes[i],colonne)
 
 
-def nombre_entreprise_pour_secteur_ou_division(serveur_name:str,user:str,password:str,bd_name:str,fichier:xlwings.Book,feuille:str,lignes:list,colonne:list,code:str,data:list=None):
+def nombres_entreprises_par_activite(serveur_name:str,bd_name:str)->dict:
     """
-    Cette fonction permet d'insérer la répartition des entreprises selon le système comptable (Normal et SMT)  Centrele de bilan par secteur ou par division
+    Nombre d'entreprises NORMAL et SMT de chaque activité, dans la population de production
+    (même rattachement aux activités que les tableaux).
     """
-    if data:
-        nombres=data
-    else:
-        scripts=['nbr_entr_grp.sql']
-        resultats=Acces_sql.lancement_scripts_sql(serveur_name,user,password,bd_name,scripts,replace=["code%",code+"%"])
-        nombres=[ligne[1] for ligne in resultats[0]]
-        nombres[0]=nombres[1]+nombres[2]
+    resultats=_requete_population(serveur_name,bd_name,"""
+        SELECT COD_SECT_ACTI AS activite,
+               count(DISTINCT GREF_REGCOM) FILTER (WHERE upper(trim(SYS_PRAT))='NORMAL') AS normal,
+               count(DISTINCT GREF_REGCOM) FILTER (WHERE replace(upper(trim(SYS_PRAT)),'.','')='SMT') AS smt
+        FROM entreprise GROUP BY 1
+    """)
+    return {str(activite).strip():(int(normal),int(smt)) for activite,normal,smt in resultats.itertuples(index=False,name=None)}
 
-    # for i in range(len(nombres)):
-     #   insert_in_excel(fichier,nombres[i],feuille,lignes[i],"E")
-    # for i in range(3,len(lignes)):
-     #   insert_in_excel(fichier,nombres[i-3],feuille,lignes[i],"E")
+
+def repartition_systeme_comptable(nombres_par_activite:dict,activites:list)->list:
+    """[total, NORMAL, SMT] d'une unité (activité, groupe ou division) à partir de ses activités."""
+    normal=sum(nombres_par_activite.get(str(code).strip(),(0,0))[0] for code in activites)
+    smt=sum(nombres_par_activite.get(str(code).strip(),(0,0))[1] for code in activites)
+    return [normal+smt,normal,smt]
+
+
+def _colonne_apres_libelle(worksheet,cellule)->int:
+    """Première colonne à droite du libellé, au-delà de sa fusion éventuelle."""
+    for plage in worksheet.merged_cells.ranges:
+        if cellule.coordinate in plage:
+            return plage.max_col+1
+    return cellule.column+1
+
+
+def ecrire_nombres_entreprises(fichier:xlwings.Book,feuille:str,nombres:list)->int:
+    """
+    Remplit chaque bloc « Nombre d'entreprises concernées » de la feuille (bilan, compte de résultat, TFT) :
+    total, entreprises NORMAL puis SMT, sur la ligne du libellé et les deux suivantes, à droite du libellé.
+    Les blocs sont repérés par leur libellé, quelle que soit leur position dans la maquette.
+    Renvoie le nombre de blocs remplis.
+    """
+    worksheet=fichier.sheets[feuille].worksheet
+    ancres=[cellule for ligne in worksheet.iter_rows(max_col=15) for cellule in ligne
+            if isinstance(cellule.value,str) and "entreprises concern" in " ".join(cellule.value.lower().split())]
+    for cellule in ancres:
+        colonne=_colonne_apres_libelle(worksheet,cellule)
+        for decalage,nombre in enumerate(nombres):
+            set_cell_value(worksheet,cellule.row+decalage,colonne,nombre)
+    return len(ancres)
 
 
 
@@ -1151,17 +1200,13 @@ def classement_VA(serveur_name:str,user:str,password:str,bd_name:str,fichier:xlw
     pour_va=[calcul(value*10000,sum(VA)) for value in VA]
     pour_cum=list(np.array(pour_va).cumsum())
     part_sect=[calcul(VA[i],sum_va_par_sect[i]) for i in range(len(VA))] # cette part ='' si sum(va_du sect)=0
-    for i in range(len(SIGLE)): 
-        '''
-        Ce code est fait pour remplacer certains SIGLE qui sont en entier par le Nom de l'entreprise.
-        Si le SIGLE est par exemple 0 on le remplace par le nom de l'entreprise en question
-        '''
-        if not SIGLE[i] or SIGLE[i].isdigit(): # SIGLE absent (NULL dans DuckDB) : on prend aussi le nom
-            SIGLE[i]=NOM[i]
-        
+    # Le classement nomme les entreprises par leur raison sociale, comme l'assistant ; le sigle
+    # ne sert qu'en l'absence de nom.
+    RAISON_SOCIALE=[" ".join(str(NOM[i]).split()) if NOM[i] and str(NOM[i]).strip() else SIGLE[i] for i in range(len(NOM))]
+
     if code_secteur==None:
         VA=VA[:600] # On prend les 600 prémières entreprises. Si vous voulez plus changer 600 par le nouveau nombre
-        SIGLE=SIGLE[:600]
+        RAISON_SOCIALE=RAISON_SOCIALE[:600]
         rang_global=rang_global[:600]
         sect=sect[:600]
         rang_sect=rang_sect[:600]
@@ -1169,7 +1214,7 @@ def classement_VA(serveur_name:str,user:str,password:str,bd_name:str,fichier:xlw
         pour_cum=pour_cum[:600]
         part_sect=part_sect[:600]
         # Création du tableaux sous forme pandas dataframe
-        data=pd.DataFrame({"c1":VA,"c2":SIGLE,"c3":rang_global,"c4":pour_va,"c5":pour_cum,"c6":sect,"c7":rang_sect,"c8":part_sect})
+        data=pd.DataFrame({"c1":VA,"c2":RAISON_SOCIALE,"c3":rang_global,"c4":pour_va,"c5":pour_cum,"c6":sect,"c7":rang_sect,"c8":part_sect})
         
         # Arondir à 2 chiffres après la virgule
         liste1=["c4","c5","c8"]
@@ -1539,27 +1584,33 @@ def repartition_va_CaStockageProduit(serveur_name:str,user:str,password:str,bd_n
     rub=sum([get_value(v,"TJ")+get_value(v,"TL")+get_value(v,"TM")+get_value(v,"TI")+get_value(v,"TN")+get_value(v,"TO")+get_value(v,"RO")+get_value(v,"RP") for v in dict_data.values()])
     va_total=sum([get_value(v,"XC")+get_value(v,"VA")+get_value(v,"KX")-((get_value(v,"JA")+get_value(v,"JB")+get_value(v,"JD")+get_value(v,"JF")+get_value(v,"JE"))) for v in dict_data.values()])
 
+    # Les charges distribuées sont des montants positifs (valeur absolue) : la liasse NORMAL
+    # les porte en négatif, ce qui donnait des rémunérations et des parts de VA négatives.
+    def va_secteur(v):
+        return get_value(v,"XC")+get_value(v,"VA")+get_value(v,"KX")-(get_value(v,"JA")+get_value(v,"JB")+get_value(v,"JD")+get_value(v,"JF")+get_value(v,"JE"))
+
+    def reconstitution(v):# Dotations (|RL| NORMAL, |JG| SMT) ; les variations SMT de créances et de dettes gardent leur signe.
+        return charges_absolues(v,"RL","JG")-get_value(v,"VB")+get_value(v,"VC")
+
     # REMUNERATION DU TRAVAIL
-    Renumeration_travail=[get_value(v,"RK")-get_value(v,"JC") for v in dict_data.values()]
-    part_Renumeration_travail=[calcul(v1=get_value(v,"RK")-get_value(v,"JC"),v2=get_value(v,"XC")+get_value(v,"VA")+get_value(v,"KX")-(get_value(v,"JA")+get_value(v,"JB")+get_value(v,"JD")+get_value(v,"JF")+get_value(v,"JE")))
-    for v in dict_data.values()]
+    Renumeration_travail=[charges_absolues(v,"RK","JC") for v in dict_data.values()]
+    part_Renumeration_travail=[calcul(charges_absolues(v,"RK","JC"),va_secteur(v)) for v in dict_data.values()]
 
     # REMUNERATION ETAT (BIC)
-    Renumeration_etat=[get_value(v,"RS") for v in dict_data.values()]
-    part_Renumeration_etat=[calcul(get_value(v,"RS"),get_value(v,"XC")) for v in dict_data.values()]
-    
+    Renumeration_etat=[charges_absolues(v,"RS") for v in dict_data.values()]
+    part_Renumeration_etat=[calcul(charges_absolues(v,"RS"),get_value(v,"XC")) for v in dict_data.values()]
+
     # REMUNERATION DU CAPITAL
-    Renumeration_capital=[get_value(v,"RM") for v in dict_data.values()]
-    part_Renumeration_capital=[calcul(get_value(v,"RM"),get_value(v,"XC")) for v in dict_data.values()]
+    Renumeration_capital=[charges_absolues(v,"RM") for v in dict_data.values()]
+    part_Renumeration_capital=[calcul(charges_absolues(v,"RM"),get_value(v,"XC")) for v in dict_data.values()]
 
     # RECONSTITUTION DU CAPITAL
-    Reconstitution_capital=[get_value(v,"RL")+get_value(v,"VB")-get_value(v,"JG")-get_value(v,"VC") for v in dict_data.values()]
-    part_Reconstitution_capital=[calcul(get_value(v,"RL")+get_value(v,"VB")-get_value(v,"JG")-get_value(v,"VC"),get_value(v,"XC")+get_value(v,"VA")+get_value(v,"KX")-(get_value(v,"JA")+get_value(v,"JB")+get_value(v,"JD")+get_value(v,"JF")+get_value(v,"JE"))) for v in dict_data.values()]
+    Reconstitution_capital=[reconstitution(v) for v in dict_data.values()]
+    part_Reconstitution_capital=[calcul(reconstitution(v),va_secteur(v)) for v in dict_data.values()]
 
     # DIVERS
-    divers=[get_value(v,"RO")+get_value(v,"RP")+get_value(v,"RQ")-get_value(v,"JE")-get_value(v,"JF") for v in dict_data.values()]
-    part_divers=[calcul(get_value(v,"RO")+get_value(v,"RP")+get_value(v,"RQ")-get_value(v,"JE")-get_value(v,"JF"),get_value(v,"XC")+get_value(v,"VA")+get_value(v,"KX")-(get_value(v,"JA")+get_value(v,"JB")+get_value(v,"JD")+get_value(v,"JF")+get_value(v,"JE")))
-    for v in dict_data.values()]
+    divers=[charges_absolues(v,"RO","RP","RQ","JE","JF") for v in dict_data.values()]
+    part_divers=[calcul(charges_absolues(v,"RO","RP","RQ","JE","JF"),va_secteur(v)) for v in dict_data.values()]
 
     # RESULTATS NETS
     resultats_nets=[rn_par_activite.get(s.split(":",1)[0]) for s in secteur]
@@ -2303,6 +2354,76 @@ def Chiffre_affaire_resultat_net_repartition(serveur_name:str,user:str,password:
 
 
 
+#-----------------------------------------------------------------------------------------------------------------------------------------------------------#
+
+# Feuille FortTauxRentabilite : un bloc de 5 lignes par groupe sectoriel retenu, dans l'ordre de la maquette.
+# (groupe sectoriel retenu, première ligne du bloc, préfixes CIAP des activités couvertes)
+GROUPES_FORT_TAUX_RENTABILITE=[
+    ("Primaire",6,("A",)),
+    ("Industrie & Extraction",12,("B","C","D","E")),
+    ("BTP",18,("F",)),
+    ("Commerce et réparation d'automobiles et de motocycles",24,("G45",)),
+    ("Commerce de détail",30,("G47",)),
+    ("Commerce de gros",36,("G46",)),
+    ("Transports et logistique",42,("H49","H50","H51","H52","H53")),
+    ("Services à forte valeur ajoutée (SVA)",48,("J","M")),
+    ("Immobilier",54,("L",)),
+    ("Services opérationnels",60,("I","N","R")),
+    ("Services sociaux marchands",66,("P","Q")),
+    ("Autres services marchands aux ménages",72,("S",)),
+]
+TOP_FORT_TAUX_RENTABILITE=5
+# Aucune activité n'est classée sur moins de 5 entreprises déclarant l'EBE et le total actif :
+# en dessous, quelques très petites entreprises suffisent à placer une activité en tête.
+MINIMUM_ENTREPRISES_RENTABILITE=5
+
+
+def FortTauxRentabilite(serveur_name:str,user:str,password:str,bd_name:str,fichier:xlwings.Book):
+    '''
+    Cette fonction produit le tableau FortTauxRentabilite : le top 5 des activités selon le taux de
+    rentabilité économique (EBE / total actif) dans chaque groupe sectoriel retenu.
+    Chaque taux est un ratio des totaux de l'activité, calculé sur les entreprises qui déclarent ses
+    deux termes : une moyenne de ratios individuels serait dominée par les totaux actifs quasi nuls.
+    '''
+    activites=_requete_population(serveur_name,bd_name,f"""
+        WITH r AS ({rentabilite_declaree_sql()})
+        SELECT r.activite_code, min(s.LIB_SECT_ACTI) AS libelle, count(*) AS nombre_entreprises,
+               count(*) FILTER (WHERE excedent_brut_exploitation IS NOT NULL AND total_actif IS NOT NULL) AS nombre_rentabilite,
+               sum(excedent_brut_exploitation) FILTER (WHERE total_actif IS NOT NULL)
+                   / nullif(sum(total_actif) FILTER (WHERE excedent_brut_exploitation IS NOT NULL), 0) AS taux_rentabilite,
+               sum(excedent_brut_exploitation) FILTER (WHERE chiffre_affaires IS NOT NULL)
+                   / nullif(sum(chiffre_affaires) FILTER (WHERE excedent_brut_exploitation IS NOT NULL), 0) AS taux_profitabilite,
+               sum(resultat_net) FILTER (WHERE chiffre_affaires IS NOT NULL)
+                   / nullif(sum(chiffre_affaires) FILTER (WHERE resultat_net IS NOT NULL), 0) AS marge_nette,
+               avg(chiffre_affaires) / 1e9 AS ca_moyen_milliards
+        FROM r LEFT JOIN secteur_activite s ON s.COD_SECT_ACTI=r.activite_code
+        WHERE r.activite_code <> '{CODE_ACTIVITE_NON_RENSEIGNEE}'
+        GROUP BY r.activite_code
+    """)
+    classables=activites[activites["nombre_rentabilite"].ge(MINIMUM_ENTREPRISES_RENTABILITE)
+                         & activites["taux_rentabilite"].notna()]
+    feuille=fichier.sheets["FortTauxRentabilite"]
+
+    # Du dernier bloc au premier : supprimer des lignes ne décale que les blocs déjà remplis en dessous.
+    for _,premiere_ligne,prefixes in reversed(GROUPES_FORT_TAUX_RENTABILITE):
+        top=(classables[classables["activite_code"].str.startswith(prefixes)]
+             .sort_values(["taux_rentabilite","activite_code"],ascending=[False,True])
+             .head(TOP_FORT_TAUX_RENTABILITE))
+        lignes=[[a.activite_code," ".join(str(a.libelle or "").split()),a.taux_rentabilite,a.taux_profitabilite,
+                 a.marge_nette,a.ca_moyen_milliards,int(a.nombre_entreprises)] for a in top.itertuples()]
+        lignes=[["N/A" if pd.isna(valeur) else valeur for valeur in ligne] for ligne in lignes]
+        insert_in_excel(fichier,lignes,"FortTauxRentabilite",premiere_ligne,"B")
+        for ligne in range(premiere_ligne,premiere_ligne+len(lignes)):
+            # La maquette met ces deux colonnes en pourcentage : ce sont des milliards et un effectif.
+            feuille.worksheet[f"G{ligne}"].number_format="#,##0.00"
+            feuille.worksheet[f"H{ligne}"].number_format="#,##0"
+        # Les rangs que le groupe n'atteint pas (seuil non atteint ou trop peu d'activités) sont supprimés.
+        if len(lignes)<TOP_FORT_TAUX_RENTABILITE:
+            feuille.range(f"{premiere_ligne+len(lignes)}:{premiere_ligne+TOP_FORT_TAUX_RENTABILITE-1}").api.Delete(DeleteShiftDirection.xlShiftUp)
+    print("Le tableau FortTauxRentabilite est prêt!")
+
+
+
 #----------------------------------------------------------------------------------Fin des fonctions pour la production des tableaux de synthèse et analyse-------------------------------------------------#
 
 
@@ -2852,36 +2973,33 @@ def ratio(serveur_name:str,user:str,password:str,bd_name:str,code:str,fichier:xl
         return [valeur for valeur in liste if isinstance(valeur,str)==False] 
         '''for v in dict_data.values permet d'obtenir pour chaque entreprise le dictionnaire qui contient les informations sur les variables 
         '''
-    def conso_inter():# Cette fonction calcul (Achat consommés + consommations intermédiaires (HT))/chiffre d’affaires (HT) pour chaque entreprise du secteur. Ces coefficients sont sauvegardés dans une liste
-        if cas_du_critere_controle_entreprise:
-            liste=[calcul(get_value(v,"CONSO_INTER")+get_value(v,"RA")+get_value(v,"RB")+get_value(v,"RC")+get_value(v,"RD")-get_value(v,"JA")+get_value(v,"VA"),get_value(v,"XB")+get_value(v,"KA")+get_value(v,"KB")) for k,v in dict_data.items() if k in cas_du_critere_controle_entreprise] 
-        else:
-            liste=[calcul(get_value(v,"CONSO_INTER")+get_value(v,"RA")+get_value(v,"RB")+get_value(v,"RC")+get_value(v,"RD")-get_value(v,"JA")+get_value(v,"VA"),get_value(v,"XB")+get_value(v,"KA")+get_value(v,"KB")) for k,v in dict_data.items()]  
-        return [valeur for valeur in liste if isinstance(valeur,str)==False] 
-        '''for v in dict_data.values permet d'obtenir pour chaque entreprise le dictionnaire qui contient les informations sur les variables 
-        '''
-    def charge_perso():# Cette fonction calcul Charges du personnel/chiffre d’affaires hors taxe pour chaque entreprise du secteur. Ces coefficients sont sauvegardés dans une liste
-        if cas_du_critere_controle_entreprise:
-            liste=[calcul(get_value(v,"RK")-get_value(v,"JC"),get_value(v,"XB")+get_value(v,"KA")+get_value(v,"KB")) for k,v in dict_data.items() if k in cas_du_critere_controle_entreprise] 
-        else:
-            liste=[calcul(get_value(v,"RK")-get_value(v,"JC"),get_value(v,"XB")+get_value(v,"KA")+get_value(v,"KB")) for k,v in dict_data.items()]  
-        return [valeur for valeur in liste if isinstance(valeur,str)==False] 
-        '''for v in dict_data.values permet d'obtenir pour chaque entreprise le dictionnaire qui contient les informations sur les variables 
-        '''
-    def impot_sauf_TvaFniBic():# Cette fonction calcul Impôts (sauf TVA, FNI et BIC)/chiffres d’affaires HT pour chaque entreprise du secteur. Ces coefficients sont sauvegardés dans une liste
-        if cas_du_critere_controle_entreprise:
-            liste=[calcul(get_value(v,"RI")+get_value(v,"RH")-get_value(v,"JD"),get_value(v,"XB")+get_value(v,"KA")+get_value(v,"KB")) for k,v in dict_data.items()if k in cas_du_critere_controle_entreprise]  
-        else:
-            liste=[calcul(get_value(v,"RI")+get_value(v,"RH")-get_value(v,"JD"),get_value(v,"XB")+get_value(v,"KA")+get_value(v,"KB")) for k,v in dict_data.items()]  
-        return [valeur for valeur in liste if isinstance(valeur,str)==False] 
-        '''for v in dict_data.values permet d'obtenir pour chaque entreprise le dictionnaire qui contient les informations sur les variables 
-        '''
-    def frais_finan():# Cette fonction calcul frais financiers/chiffres d’affaires HT) pour chaque entreprise du secteur. Ces coefficients sont sauvegardés dans une liste
-        if cas_du_critere_controle_entreprise:
-            liste=[calcul(get_value(v,"frais_RM")+get_value(v,"frais_JE"),get_value(v,"XB")+get_value(v,"KA")+get_value(v,"KB")) for k,v in dict_data.items() if k in cas_du_critere_controle_entreprise] 
-        else:
-            liste=[calcul(get_value(v,"frais_RM")+get_value(v,"frais_JE"),get_value(v,"XB")+get_value(v,"KA")+get_value(v,"KB")) for k,v in dict_data.items()]  
-        return [valeur for valeur in liste if isinstance(valeur,str)==False] 
+    def retenues():# Entreprises du secteur, limitées au type de contrôle recherché s'il y en a un.
+        return [(k,v) for k,v in dict_data.items() if not cas_du_critere_controle_entreprise or k in cas_du_critere_controle_entreprise]
+
+    def ca_ht(v):
+        return get_value(v,"XB")+get_value(v,"KA")+get_value(v,"KB")
+
+    def achats_marchandises_matieres(v):# Dénominateur des durées de stockage et de crédit fournisseurs.
+        return charges_absolues(v,"RA","RC","RE","JA")
+
+    def conso_inter():# (Achats consommés + consommations intermédiaires (HT)) / chiffre d'affaires (HT)
+        # Achats consommés = achats - variation de stocks : |RA| - RB + |RC| - RD (NORMAL), JA - VA (SMT).
+        # Les consommations intermédiaires de l'état complémentaire sont positives : sans valeur
+        # absolue sur les achats NORMAL, les deux termes se compensaient.
+        liste=[calcul(charges_absolues(v,"CONSO_INTER","RA","RC","JA")-get_value(v,"RB")-get_value(v,"RD")-get_value(v,"VA"),ca_ht(v)) for k,v in retenues()]
+        return [valeur for valeur in liste if isinstance(valeur,str)==False]
+
+    def charge_perso():# Charges du personnel / chiffre d'affaires hors taxe
+        liste=[calcul(charges_absolues(v,"RK","JC"),ca_ht(v)) for k,v in retenues()]
+        return [valeur for valeur in liste if isinstance(valeur,str)==False]
+
+    def impot_sauf_TvaFniBic():# Impôts (sauf TVA, FNI et BIC) / chiffre d'affaires HT
+        liste=[calcul(charges_absolues(v,"RI","RH","JD"),ca_ht(v)) for k,v in retenues()]
+        return [valeur for valeur in liste if isinstance(valeur,str)==False]
+
+    def frais_finan():# Frais financiers / chiffre d'affaires HT
+        liste=[calcul(charges_absolues(v,"frais_RM","frais_JE"),ca_ht(v)) for k,v in retenues()]
+        return [valeur for valeur in liste if isinstance(valeur,str)==False]
         '''for v in dict_data.values permet d'obtenir pour chaque entreprise le dictionnaire qui contient les informations sur les variables 
         '''
     def amort_prov():# Cette fonction calcul Amortissements - provisions/chiffres d’affaires HT pour chaque entreprise du secteur. Ces coefficients sont sauvegardés dans une liste
@@ -2892,30 +3010,19 @@ def ratio(serveur_name:str,user:str,password:str,bd_name:str,code:str,fichier:xl
         return [valeur for valeur in liste if isinstance(valeur,str)==False] 
         '''for v in dict_data.values permet d'obtenir pour chaque entreprise le dictionnaire qui contient les informations sur les variables 
         '''
-    def autre_charge():# Cette fonction calcul Autres charges/ chiffres d’affaires HT pour chaque entreprise du secteur. Ces coefficients sont sauvegardés dans une liste
-        if cas_du_critere_controle_entreprise:
-            liste=[calcul(get_value(v,"RJ")-get_value(v,"JE")-get_value(v,"JB")-get_value(v,"JF"),get_value(v,"XB")+get_value(v,"KA")+get_value(v,"KB")) for k,v in dict_data.items() if k in cas_du_critere_controle_entreprise] 
-        else:
-            liste=[calcul(get_value(v,"RJ")-get_value(v,"JE")-get_value(v,"JB")-get_value(v,"JF"),get_value(v,"XB")+get_value(v,"KA")+get_value(v,"KB")) for k,v in dict_data.items()]  
-        return [valeur for valeur in liste if isinstance(valeur,str)==False] 
-        '''for v in dict_data.values permet d'obtenir pour chaque entreprise le dictionnaire qui contient les informations sur les variables 
-        '''
-    def taux_marge_com():# Cette fonction calcul Taux de marge commercial (Marge brute commerciale/marchandises revendue en l’état) pour chaque entreprise du secteur. Ces coefficients sont sauvegardés dans une liste
-        if cas_du_critere_controle_entreprise:
-            liste=[calcul(get_value(v,"XA")+get_value(v,"KA")+get_value(v,"KB")-get_value(v,"JA")+get_value(v,"VA"),get_value(v,"RA")+get_value(v,"RB")+get_value(v,"JA")) for k,v in dict_data.items() if k in cas_du_critere_controle_entreprise]
-        else:
-            liste=[calcul(get_value(v,"XA")+get_value(v,"KA")+get_value(v,"KB")-get_value(v,"JA")+get_value(v,"VA"),get_value(v,"RA")+get_value(v,"RB")+get_value(v,"JA")) for k,v in dict_data.items()]  
-        return [valeur for valeur in liste if isinstance(valeur,str)==False] 
-        '''for v in dict_data.values permet d'obtenir pour chaque entreprise le dictionnaire qui contient les informations sur les variables 
-        '''
-    def impo_stock():# Cette fonction calcul Importance des stocks en jours d’achat à la clôture de l’exercice en jour (stockx360/achat) pour chaque entreprise du secteur. Ces coefficients sont sauvegardés dans une liste
-        if cas_du_critere_controle_entreprise:
-            liste=[calcul((get_value(v,"BB")+get_value(v,"GB"))*360,get_value(v,"RA")+get_value(v,"RC")+get_value(v,"RE")-get_value(v,"JA")) for k,v in dict_data.items() if k in cas_du_critere_controle_entreprise] 
-        else:
-            liste=[calcul((get_value(v,"BB")+get_value(v,"GB"))*360,get_value(v,"RA")+get_value(v,"RC")+get_value(v,"RE")-get_value(v,"JA")) for k,v in dict_data.items()]  
-        return [valeur/100 for valeur in liste if isinstance(valeur,str)==False]  # la fonction calcul renvoie des valeurs en pourcentage. Puisque pour ce ratio ne doit pas être en pourcentage on divise par 100
-        '''for v in dict_data.values permet d'obtenir pour chaque entreprise le dictionnaire qui contient les informations sur les variables 
-        '''
+    def autre_charge():# Autres charges / chiffre d'affaires HT
+        liste=[calcul(charges_absolues(v,"RJ","JE","JB","JF"),ca_ht(v)) for k,v in retenues()]
+        return [valeur for valeur in liste if isinstance(valeur,str)==False]
+
+    def taux_marge_com():# Taux de marge commerciale (marge brute commerciale / coût des marchandises revendues en l'état)
+        # Coût des marchandises vendues = |RA| - RB (NORMAL), JA (SMT). La marge garde son signe.
+        liste=[calcul(get_value(v,"XA")+get_value(v,"KA")+get_value(v,"KB")-charges_absolues(v,"JA")+get_value(v,"VA"),
+                      charges_absolues(v,"RA","JA")-get_value(v,"RB")) for k,v in retenues()]
+        return [valeur for valeur in liste if isinstance(valeur,str)==False]
+
+    def impo_stock():# Importance des stocks en jours d'achat à la clôture de l'exercice (stocks x 360 / achats)
+        liste=[calcul((get_value(v,"BB")+get_value(v,"GB"))*360,achats_marchandises_matieres(v)) for k,v in retenues()]
+        return [valeur/100 for valeur in liste if isinstance(valeur,str)==False]  # calcul renvoie un pourcentage : ce ratio est en jours
     def dur_credit_client():# Cette fonction calcul Durée moy crédit client à clôture de l’exercice en jours (clientx360/chiffre TTC (chiffres d’affaires HT *1,18) pour chaque entreprise du secteur. Ces coefficients sont sauvegardés dans une liste
         if cas_du_critere_controle_entreprise:
             liste=[calcul((get_value(v,"BI")+get_value(v,"GC"))*360,(get_value(v,"XB")+get_value(v,"KA")+get_value(v,"KB"))*1.18) for k,v in dict_data.items() if k in cas_du_critere_controle_entreprise]
@@ -2924,14 +3031,9 @@ def ratio(serveur_name:str,user:str,password:str,bd_name:str,code:str,fichier:xl
         return [valeur/100 for valeur in liste if isinstance(valeur,str)==False] 
         '''for v in dict_data.values permet d'obtenir pour chaque entreprise le dictionnaire qui contient les informations sur les variables 
         '''
-    def dur_credit_fourni():# Cette fonction calcul Durée moy crédit fournisseur à clôture de l’exercice en jours (clientx360/chiffre TTC (chiffres d’affaires HT *1,18) pour chaque entreprise du secteur. Ces coefficients sont sauvegardés dans une liste
-        if cas_du_critere_controle_entreprise:
-            liste=[calcul((get_value(v,"DJ")+get_value(v,"HD"))*360,get_value(v,"RA")+get_value(v,"RC")+get_value(v,"RE")-get_value(v,"JA")) for k,v in dict_data.items() if k in cas_du_critere_controle_entreprise]  
-        else:
-            liste=[calcul((get_value(v,"DJ")+get_value(v,"HD"))*360,get_value(v,"RA")+get_value(v,"RC")+get_value(v,"RE")-get_value(v,"JA")) for k,v in dict_data.items()]  
-        return [valeur/100 for valeur in liste if isinstance(valeur,str)==False] 
-        '''for v in dict_data.values permet d'obtenir pour chaque entreprise le dictionnaire qui contient les informations sur les variables 
-        '''
+    def dur_credit_fourni():# Durée moyenne du crédit fournisseurs à la clôture, en jours (fournisseurs x 360 / achats)
+        liste=[calcul((get_value(v,"DJ")+get_value(v,"HD"))*360,achats_marchandises_matieres(v)) for k,v in retenues()]
+        return [valeur/100 for valeur in liste if isinstance(valeur,str)==False]
     rn_entreprises=rn_declares_par_entreprise(serveur_name,bd_name)
 
     def rent_capital():

@@ -9,7 +9,10 @@ Excel et SQL Server ne sont pas nécessaires à son fonctionnement.
 
 ```text
 APP/
-  streamlit_app.py                 interface, chargements et suivi des productions
+  streamlit_app.py                 point d'entrée : configuration et navigation
+  app_pages/                       une page par menu (production, documentation…)
+  pilotage_production.py           chargements, lancement et suivi des productions
+  .streamlit/config.toml           thème de l'interface (couleurs ANStat)
   module_centrale_bilan_web.py     synthèses, répartitions, classements et ratios
   module_image_economique.py       images économiques Excel et archives ZIP
   Acces_duckdb.py                  connexions et exécution des requêtes SQL
@@ -17,7 +20,7 @@ APP/
   excel_openpyxl.py                écriture Excel compatible avec le moteur
   journal_par_thread.py            capture des journaux de production
   requirements.txt                versions des dépendances
-  assets/                         logo et feuille de style
+  assets/                         logo
   content/                        documentation, définitions et présentation
   sql/                            requêtes de production
 
@@ -77,10 +80,19 @@ navigateur, ajouter `--server.headless true`.
 | Production | Maquette dans `Maquette Excel/` | Résultat |
 | --- | --- | --- |
 | Synthèse et analyse | `modele_centrale_synthese.xlsx` | Un classeur de synthèse et d'analyse |
-| Activités, complet ou détail | `modele_centrale_activite.xlsx` | Un classeur contenant les activités retenues |
-| Groupes, complet ou détail | `modele_centrale_groupe.xlsx` | Un classeur contenant les groupes retenus |
-| Divisions, complet ou détail | `modele_centrale_division.xlsx` | Un classeur contenant les divisions retenues |
+| Activités, complet ou détail | `modele_centrale_activite_v2.xlsx` | Un classeur contenant les activités retenues |
+| Groupes, complet ou détail | `modele_centrale_groupe_v2.xlsx` | Un classeur contenant les groupes retenus |
+| Divisions, complet ou détail | `modele_centrale_division_v2.xlsx` | Un classeur contenant les divisions retenues |
 | Images économiques, aux trois niveaux | `modele_imageeco.xlsx` | Un classeur par unité ; ZIP si plusieurs unités |
+
+La maquette est contrôlée dès son chargement, en une à deux secondes et avant
+tout calcul. Si elle ne correspond pas au type de production choisi (par
+exemple la maquette Divisions pour une image économique), ou s'il lui manque
+une feuille que la production doit remplir (feuille d'une unité retenue,
+feuilles de contrôle `DivisionsEntreprise…`, feuilles de synthèse), un message
+nomme la maquette attendue ou les feuilles absentes et le bouton
+**Lancer la production** reste désactivé. Le même contrôle est refait au
+lancement, y compris hors de l'interface.
 
 La maquette image économique doit contenir les feuilles `Analyse`,
 `EffectifSalaire`, `BilanTFT`, `Ratio (2)`, `ClassementVA` et `ClassementCA`.
@@ -168,8 +180,8 @@ maquette et restent distinctes :
   services rapportés à `XB` ;
 - `RepartionVA` : rémunération de l'État et du capital rapportée à `XC`.
 
-Les autres formules détaillées sont accessibles dans la page **Définition
-indicateur** et dans `APP/content/definitions_indicateurs.json`.
+Les autres formules détaillées sont accessibles dans la page **Définition des
+indicateurs** et dans `APP/content/definitions_indicateurs.json`.
 
 Le modèle comptable SMT et ses états financiers sont décrits dans le
 [référentiel officiel SYSCOHADA](https://biblio.ohada.org/doc_num.php?explnum_id=2063#page=1081).
@@ -240,9 +252,10 @@ APP/content/definitions_indicateurs.json
 APP/content/a_propos.md
 ```
 
-Les fichiers Markdown conservent les blocs HTML mis en forme par
-`APP/assets/style.css`. Le JSON contient les libellés, définitions, sources et
-formules affichés dans les tableaux Streamlit. Mettre à jour ces définitions
+Ces textes sont rédigés en Markdown, sans HTML : l'apparence vient du thème
+défini dans `APP/.streamlit/config.toml`. Dans le JSON, `intro_md`, `pre_md` et
+`post_md` encadrent les tableaux ; `rows` contient les libellés, définitions,
+sources et formules affichés dans les tableaux Streamlit. Mettre à jour ces définitions
 lorsqu'une règle de calcul ou de population change.
 
 ## Vérifications et tests
