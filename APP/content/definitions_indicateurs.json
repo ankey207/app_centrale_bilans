@@ -10,7 +10,7 @@
           "Indicateur": "Effectif interne par categorie",
           "Definition": "Personnel propre declare par categorie professionnelle, nationalite et sexe.",
           "Source": "effectif_interne_salaire, ligne_cat_prof",
-          "Formule": "Ventilations EFECT_*_INT ; total declare TOT_EFECT_INT par COD_CAT. YE interne, YF permanents et YG saisonniers sont conserves sans ajustement."
+          "Formule": "Ventilations EFECT_*_INT ; total declare TOT_EFECT_INT par CODE. YE interne, YF permanents et YG saisonniers sont conserves sans ajustement."
         },
         {
           "Indicateur": "Masse salariale interne",
@@ -34,7 +34,7 @@
           "Indicateur": "Nombre d'entreprises par systeme comptable",
           "Definition": "Nombre d'entreprises concernees, entreprises au systeme NORMAL et entreprises au systeme SMT.",
           "Source": "entreprise, requete nbr_entr_grp.sql",
-          "Formule": "COUNT DISTINCT GREF_REGCOM, filtre COD_CLS_ACTI LIKE code% et SYS_PRAT."
+          "Formule": "COUNT DISTINCT NCC, filtre COD_CLS_ACTI LIKE code% et SYS_PRAT."
         }
       ],
       "post_md": "Pour les activites, le filtre est applique sur `COD_SECT_ACTI` ou sur le prefixe de `COD_CLS_ACTI`. Pour les groupes et divisions, l'application additionne les resultats des activites composantes."
@@ -48,13 +48,13 @@
           "Indicateur": "Postes d'actif",
           "Definition": "Montants declares des lignes d'actif, y compris les totaux et sous-totaux. Les contradictions avec les composants sont signalees sans recalcul des totaux.",
           "Source": "actif, ligne_actifs",
-          "Formule": "Somme par REF_LIG des MNT_BRUT_EXO, MNT_AMORT_DEPR_EXO et MNT_NET_EXO."
+          "Formule": "Somme par CODE des MNT_BRUT_EXO, MNT_AMORT_DEPR_EXO et MNT_NET_EXO."
         },
         {
           "Indicateur": "Postes de passif",
           "Definition": "Montants nets declares des lignes de passif, avec fusions NORMAL/SMT pour la presentation commune.",
           "Source": "passif, ligne_passifs",
-          "Formule": "Somme par REF_LIG de MNT_NET_EXO."
+          "Formule": "Somme par CODE de MNT_NET_EXO."
         },
         {
           "Indicateur": "Actif immobilise",
@@ -103,7 +103,7 @@
           "Indicateur": "Postes du compte de resultat",
           "Definition": "Montants des lignes du compte de resultat SYSCOHADA.",
           "Source": "resultat, ligne_resultat",
-          "Formule": "Somme par REF_LIG de MNT_NET_EXO."
+          "Formule": "Somme par CODE de MNT_NET_EXO."
         },
         {
           "Indicateur": "Chiffre d'affaires hors taxe",
@@ -146,7 +146,7 @@
           "Indicateur": "Lignes TFT",
           "Definition": "Flux de tresorerie par ligne du modele TFT.",
           "Source": "tft, ligne_tft",
-          "Formule": "Somme par REF_LIG de MNT_EXO."
+          "Formule": "Somme par CODE de MNT_EXO."
         },
         {
           "Indicateur": "Flux d'exploitation",

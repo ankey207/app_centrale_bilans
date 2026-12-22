@@ -19,14 +19,14 @@ class ConcordanceDeclarations(unittest.TestCase):
     def effectifs(self):
         with duckdb.connect(self.database) as con:
             for cat in "YA YB YC YD YE YF YG YH YI YJ YK YL YM YN YO".split():
-                con.execute("INSERT INTO ligne_cat_prof (COD_CAT) VALUES (?)",[cat])
+                con.execute("INSERT INTO ligne_cat_prof (CODE) VALUES (?)",[cat])
             for cat, effectif, national, salaire in [
                 ("YA", 5, 5, 100), ("YB", 5, 5, 100), ("YC", 5, 5, 100),
                 ("YD", 5, 5, 100), ("YE", 30, 25, 1000),
                 ("YF", 25, 22, 800), ("YG", 5, 3, 200),
             ]:
                 con.execute("""INSERT INTO effectif_interne_salaire
-                    (GREF_REGCOM,COD_CAT,TOT_EFECT_INT,TOT_SAL,EFECT_NAT_M_INT,
+                    (NCC,CODE,TOT_EFECT_INT,TOT_SAL,EFECT_NAT_M_INT,
                      EFECT_NAT_F_INT,EFECT_UEMOA_M_INT,EFECT_UEMOA_F_INT,
                      EFECT_HORS_UEMOA_M_INT,EFECT_HORS_UEMOA_F_INT,
                      SAL_NAT_M,SAL_NAT_F,SAL_UEMOA_M,SAL_UEMOA_F,SAL_HORS_UEMOA_M,SAL_HORS_UEMOA_F)
@@ -35,7 +35,7 @@ class ConcordanceDeclarations(unittest.TestCase):
             for cat, effectif in [("YH",1),("YI",1),("YJ",1),("YK",1),
                                   ("YL",10),("YM",8),("YN",2),("YO",40)]:
                 con.execute("""INSERT INTO effectif_externe_facture
-                    (GREF_REGCOM,COD_CAT,TOT_EFECT_EXT,EFECT_NAT_M_EXT,EFECT_NAT_F_EXT,
+                    (NCC,CODE,TOT_EFECT_EXT,EFECT_NAT_M_EXT,EFECT_NAT_F_EXT,
                      EFECT_UEMOA_M_EXT,EFECT_UEMOA_F_EXT,EFECT_HORS_UEMOA_M_EXT,
                      EFECT_HORS_UEMOA_F_EXT,FACT_M,FACT_F)
                     VALUES ('E1',?,?,?,'0','0','0','0','0','0','0')""",[cat,str(effectif),str(effectif)])
@@ -65,11 +65,11 @@ class ConcordanceDeclarations(unittest.TestCase):
         with duckdb.connect(self.database) as con:
             for table,codes,ref_table in [("actif",actif,"ligne_actifs"),("passif",passif,"ligne_passifs")]:
                 for code in codes:
-                    con.execute(f"INSERT INTO {ref_table} (REF_LIG) VALUES (?)",[code])
-                    con.execute(f"INSERT INTO {table} (GREF_REGCOM,REF_LIG,MNT_NET_EXO) VALUES ('E1',?,'0')",[code])
-            con.execute("UPDATE actif SET MNT_NET_EXO='999' WHERE REF_LIG='AI'")
-            con.execute("UPDATE actif SET MNT_NET_EXO='1' WHERE REF_LIG='AJ'")
-            con.execute("UPDATE actif SET MNT_NET_EXO='2000' WHERE REF_LIG='BZ'")
+                    con.execute(f"INSERT INTO {ref_table} (CODE) VALUES (?)",[code])
+                    con.execute(f"INSERT INTO {table} (NCC,CODE,MNT_NET_EXO) VALUES ('E1',?,'0')",[code])
+            con.execute("UPDATE actif SET MNT_NET_EXO='999' WHERE CODE='AI'")
+            con.execute("UPDATE actif SET MNT_NET_EXO='1' WHERE CODE='AJ'")
+            con.execute("UPDATE actif SET MNT_NET_EXO='2000' WHERE CODE='BZ'")
 
     def test_bilan_conserve_ai_declare_quand_le_detail_est_incoherent(self):
         self.bilan_fixture()
@@ -87,13 +87,13 @@ class ConcordanceDeclarations(unittest.TestCase):
         codes="TA RA RB XA TB TC TD XB TE TF TG TH TI RC RD RE RF RG RH RI RJ XC RK XD TJ RL XE TK TL TM RM RN XF XG TN TO RO RP XH RQ RS XI KA KB KX VA VB VC JA JB JC JD JE JF JG".split()
         with duckdb.connect(self.database) as con:
             self.enterprise(con,"E2")
-            con.execute("UPDATE entreprise SET SYS_PRAT='SMT' WHERE GREF_REGCOM='E2'")
+            con.execute("UPDATE entreprise SET SYS_PRAT='SMT' WHERE NCC='E2'")
             for code in codes:
-                con.execute("INSERT INTO resultat (GREF_REGCOM,REF_LIG,MNT_NET_EXO) VALUES ('E1',?,'0')",[code])
-            con.execute("UPDATE resultat SET MNT_NET_EXO='30' WHERE REF_LIG='XI'")
-            con.execute("UPDATE resultat SET MNT_NET_EXO='100' WHERE REF_LIG IN ('TA','XB','XC')")
-            con.execute("INSERT INTO passif (GREF_REGCOM,REF_LIG,MNT_NET_EXO) VALUES ('E2','HB','7')")
-            con.execute("INSERT INTO resultat (GREF_REGCOM,REF_LIG,MNT_NET_EXO) VALUES ('E2','KX','50'),('E2','KZC','13')")
+                con.execute("INSERT INTO resultat (NCC,CODE,MNT_NET_EXO) VALUES ('E1',?,'0')",[code])
+            con.execute("UPDATE resultat SET MNT_NET_EXO='30' WHERE CODE='XI'")
+            con.execute("UPDATE resultat SET MNT_NET_EXO='100' WHERE CODE IN ('TA','XB','XC')")
+            con.execute("INSERT INTO passif (NCC,CODE,MNT_NET_EXO) VALUES ('E2','HB','7')")
+            con.execute("INSERT INTO resultat (NCC,CODE,MNT_NET_EXO) VALUES ('E2','KX','50'),('E2','KZC','13')")
 
     def test_compte_resultat_utilise_uniquement_table_resultat(self):
         self.resultat_fixture()
@@ -111,7 +111,7 @@ class ConcordanceDeclarations(unittest.TestCase):
     def test_bilan_total_absent_reste_indisponible_meme_si_detail_present(self):
         self.bilan_fixture()
         with duckdb.connect(self.database) as con:
-            con.execute("UPDATE actif SET MNT_NET_EXO=NULL WHERE REF_LIG='AI'")
+            con.execute("UPDATE actif SET MNT_NET_EXO=NULL WHERE CODE='AI'")
         book=self.book("Bilan")
         self.run_function(moteur.bilan,book)
         self.assertEqual(book.workbook.active["D12"].value,"N/A")
@@ -119,7 +119,7 @@ class ConcordanceDeclarations(unittest.TestCase):
     def test_effectif_total_absent_ne_devient_pas_zero(self):
         self.effectifs()
         with duckdb.connect(self.database) as con:
-            con.execute("UPDATE effectif_interne_salaire SET TOT_EFECT_INT=NULL WHERE COD_CAT='YE'")
+            con.execute("UPDATE effectif_interne_salaire SET TOT_EFECT_INT=NULL WHERE CODE='YE'")
         book=self.book("EffectifSalaire")
         self.run_function(moteur.effectif_salaire,book)
         self.assertEqual(book.workbook.active["I14"].value,"N/A")
@@ -139,7 +139,7 @@ class ConcordanceDeclarations(unittest.TestCase):
     def test_hb_zero_ne_remplace_pas_le_resultat_smt(self):
         self.resultat_fixture()
         with duckdb.connect(self.database) as con:
-            con.execute("UPDATE passif SET MNT_NET_EXO='0' WHERE REF_LIG='HB'")
+            con.execute("UPDATE passif SET MNT_NET_EXO='0' WHERE CODE='HB'")
         book=self.book("CompteResultat")
         self.run_function(moteur.resultat,book)
         self.assertEqual(book.workbook.active["F48"].value,43)
@@ -157,7 +157,7 @@ class ConcordanceDeclarations(unittest.TestCase):
     def test_activite_total_absent_reste_na_et_permanents_declares(self):
         self.effectifs()
         with duckdb.connect(self.database) as con:
-            con.execute("UPDATE effectif_interne_salaire SET TOT_EFECT_INT=NULL WHERE COD_CAT='YE'")
+            con.execute("UPDATE effectif_interne_salaire SET TOT_EFECT_INT=NULL WHERE CODE='YE'")
         book=self.book("ACTIVITE A010101")
         self.run_function(moteur.effectif_salaire_secteur,book,["A010101"])
         self.assertEqual(book.workbook.active["I12"].value,"N/A")
@@ -167,8 +167,8 @@ class ConcordanceDeclarations(unittest.TestCase):
         with duckdb.connect(self.database) as con:
             con.execute("UPDATE entreprise SET SYS_PRAT='SMT',CTROL_ENT='ENTITE SOUS CONTROLE PRIVE NATIONAL'")
             for table,ref,amount in [("actif","GA",15),("actif","GZ",70),("passif","HA",30),("passif","HZ",70)]:
-                con.execute(f"INSERT INTO {'ligne_actifs' if table=='actif' else 'ligne_passifs'} (REF_LIG) VALUES (?)",[ref])
-                con.execute(f"INSERT INTO {table} (GREF_REGCOM,REF_LIG,MNT_NET_EXO) VALUES ('E1',?,?)",[ref,str(amount)])
+                con.execute(f"INSERT INTO {'ligne_actifs' if table=='actif' else 'ligne_passifs'} (CODE) VALUES (?)",[ref])
+                con.execute(f"INSERT INTO {table} (NCC,CODE,MNT_NET_EXO) VALUES ('E1',?,?)",[ref,str(amount)])
         book=self.book("DivisionsEntrepriseNational")
         self.run_function(moteur.bilan_selon_controle_entreprise,book,["EntrepriseNational","ENTREPRISE SOUS CONTROLE PRIVE NATIONAL"])
         self.assertEqual(book.workbook.active["D74"].value,70)
@@ -177,7 +177,7 @@ class ConcordanceDeclarations(unittest.TestCase):
     def test_rn_smt_sans_compte_resultat_est_na_meme_avec_hb(self):
         with duckdb.connect(self.database) as con:
             con.execute("UPDATE entreprise SET SYS_PRAT='SMT',CTROL_ENT='ENTITE SOUS CONTROLE PRIVE NATIONAL'")
-            con.execute("INSERT INTO passif (GREF_REGCOM,REF_LIG,MNT_NET_EXO) VALUES ('E1','HB','7')")
+            con.execute("INSERT INTO passif (NCC,CODE,MNT_NET_EXO) VALUES ('E1','HB','7')")
         for fonction,feuille,args,cellule in [
             (moteur.resultat,"CompteResultat",[],"F48"),
             (moteur.resultat_secteur,"ACTIVITE A010101",[["A010101"]],"I125"),
@@ -192,7 +192,7 @@ class ConcordanceDeclarations(unittest.TestCase):
         from unittest.mock import patch
         self.effectifs()
         with duckdb.connect(self.database) as con:
-            con.execute("UPDATE effectif_interne_salaire SET TOT_EFECT_INT=NULL WHERE COD_CAT='YE'")
+            con.execute("UPDATE effectif_interne_salaire SET TOT_EFECT_INT=NULL WHERE CODE='YE'")
         book=self.book("DIVISION A01")
         with patch.object(moteur,"ouvrir_fichier_excel",return_value=book),patch.object(moteur,"save_fichier"):
             self.run_function(moteur.centrale_division,"unused.xlsx",type_production="effectif",divisions_selectionnees=["A01"])
@@ -202,14 +202,14 @@ class ConcordanceDeclarations(unittest.TestCase):
     def test_controle_signale_total_non_nul_sans_ventilation(self):
         import declarations_comptables as declarations
         with duckdb.connect(self.database) as con:
-            con.execute("INSERT INTO effectif_interne_salaire (GREF_REGCOM,COD_CAT,TOT_EFECT_INT) VALUES ('E1','YE','30')")
+            con.execute("INSERT INTO effectif_interne_salaire (NCC,CODE,TOT_EFECT_INT) VALUES ('E1','YE','30')")
         alertes=declarations.inspecter_coherence_declarations(self.database)
         self.assertTrue(any(a["type"]=="effectifs" and a.get("sans_detail")==1 for a in alertes))
 
     def test_repartition_va_hb_seul_ne_cree_pas_un_resultat(self):
         with duckdb.connect(self.database) as con:
             con.execute("UPDATE entreprise SET SYS_PRAT='SMT'")
-            con.execute("INSERT INTO passif (GREF_REGCOM,REF_LIG,MNT_NET_EXO) VALUES ('E1','HB','7')")
+            con.execute("INSERT INTO passif (NCC,CODE,MNT_NET_EXO) VALUES ('E1','HB','7')")
         book=self.book("RepartionVA")
         book.workbook.create_sheet("CaStockageProduit")
         self.run_function(moteur.repartition_va_CaStockageProduit,book)
@@ -219,7 +219,7 @@ class ConcordanceDeclarations(unittest.TestCase):
     def test_ventilation_permanents_absente_reste_indisponible(self):
         self.effectifs()
         with duckdb.connect(self.database) as con:
-            con.execute("UPDATE effectif_interne_salaire SET EFECT_NAT_M_INT=NULL,EFECT_NAT_F_INT=NULL WHERE COD_CAT='YF'")
+            con.execute("UPDATE effectif_interne_salaire SET EFECT_NAT_M_INT=NULL,EFECT_NAT_F_INT=NULL WHERE CODE='YF'")
         for fonction,feuille,args,cellule in [
             (moteur.effectif_salaire,"EffectifSalaire",[],"C15"),
             (moteur.effectif_salaire_secteur,"ACTIVITE A010101",[["A010101"]],"C13"),
@@ -232,7 +232,7 @@ class ConcordanceDeclarations(unittest.TestCase):
     def test_export_origine_supporte_une_ventilation_absente(self):
         self.effectifs()
         with duckdb.connect(self.database) as con:
-            con.execute("UPDATE effectif_interne_salaire SET EFECT_NAT_M_INT=NULL,EFECT_NAT_F_INT=NULL WHERE COD_CAT='YF'")
+            con.execute("UPDATE effectif_interne_salaire SET EFECT_NAT_M_INT=NULL,EFECT_NAT_F_INT=NULL WHERE CODE='YF'")
         book=self.book("EffectifIvoirien")
         for feuille in ("EffectifRegion","EffectifHorsRegion","SalaireIvoirien","SalaireRegion","SalaireHorsRegion"):
             book.workbook.create_sheet(feuille)
@@ -242,8 +242,8 @@ class ConcordanceDeclarations(unittest.TestCase):
     def test_ratios_rn_normal_ignore_recettes_smt_parasites(self):
         with duckdb.connect(self.database) as con:
             for ref,montant in [("XI",10),("XB",100),("KX",50)]:
-                con.execute("INSERT INTO resultat (GREF_REGCOM,REF_LIG,MNT_NET_EXO) VALUES ('E1',?,?)",[ref,str(montant)])
-            con.execute("INSERT INTO passif (GREF_REGCOM,REF_LIG,MNT_NET_EXO) VALUES ('E1','CA','100')")
+                con.execute("INSERT INTO resultat (NCC,CODE,MNT_NET_EXO) VALUES ('E1',?,?)",[ref,str(montant)])
+            con.execute("INSERT INTO passif (NCC,CODE,MNT_NET_EXO) VALUES ('E1','CA','100')")
         ratios=self.ratios()
         self.assertEqual(ratios[17],[10])
         self.assertEqual(ratios[18],[10])
@@ -252,16 +252,16 @@ class ConcordanceDeclarations(unittest.TestCase):
         with duckdb.connect(self.database) as con:
             con.execute("UPDATE entreprise SET SYS_PRAT='SMT'")
             for ref,montant in [("KA",100),("KX",50),("KZC",7)]:
-                con.execute("INSERT INTO resultat (GREF_REGCOM,REF_LIG,MNT_NET_EXO) VALUES ('E1',?,?)",[ref,str(montant)])
-            con.execute("INSERT INTO passif (GREF_REGCOM,REF_LIG,MNT_NET_EXO) VALUES ('E1','HA','100'),('E1','HB','0')")
+                con.execute("INSERT INTO resultat (NCC,CODE,MNT_NET_EXO) VALUES ('E1',?,?)",[ref,str(montant)])
+            con.execute("INSERT INTO passif (NCC,CODE,MNT_NET_EXO) VALUES ('E1','HA','100'),('E1','HB','0')")
         ratios=self.ratios()
         self.assertEqual(ratios[17],[7])
         self.assertEqual(ratios[18],[7])
 
     def test_ratios_rn_absent_exclu(self):
         with duckdb.connect(self.database) as con:
-            con.execute("INSERT INTO resultat (GREF_REGCOM,REF_LIG,MNT_NET_EXO) VALUES ('E1','XB','100')")
-            con.execute("INSERT INTO passif (GREF_REGCOM,REF_LIG,MNT_NET_EXO) VALUES ('E1','CA','100')")
+            con.execute("INSERT INTO resultat (NCC,CODE,MNT_NET_EXO) VALUES ('E1','XB','100')")
+            con.execute("INSERT INTO passif (NCC,CODE,MNT_NET_EXO) VALUES ('E1','CA','100')")
         ratios=self.ratios()
         self.assertEqual(ratios[17],[])
         self.assertEqual(ratios[18],[])
@@ -270,7 +270,7 @@ class ConcordanceDeclarations(unittest.TestCase):
     def test_requete_rn_fonctionne_sans_table_passif(self):
         from declarations_comptables import resultats_declares_sql
         with duckdb.connect(self.database) as con:
-            con.execute("INSERT INTO resultat (GREF_REGCOM,REF_LIG,MNT_NET_EXO) VALUES ('E1','XI','10')")
+            con.execute("INSERT INTO resultat (NCC,CODE,MNT_NET_EXO) VALUES ('E1','XI','10')")
             con.execute("DROP TABLE passif")
             try:
                 rn=con.execute("SELECT resultat_net FROM ("+resultats_declares_sql()+")").fetchone()[0]
@@ -282,14 +282,14 @@ class ConcordanceDeclarations(unittest.TestCase):
         from declarations_comptables import inspecter_coherence_declarations
         with duckdb.connect(self.database) as con:
             con.execute("UPDATE entreprise SET SYS_PRAT='SMT'")
-            con.execute("INSERT INTO resultat (GREF_REGCOM,REF_LIG,MNT_NET_EXO) VALUES ('E1','KX','50')")
-            con.execute("INSERT INTO passif (GREF_REGCOM,REF_LIG,MNT_NET_EXO) VALUES ('E1','HB','7')")
+            con.execute("INSERT INTO resultat (NCC,CODE,MNT_NET_EXO) VALUES ('E1','KX','50')")
+            con.execute("INSERT INTO passif (NCC,CODE,MNT_NET_EXO) VALUES ('E1','HB','7')")
         self.assertFalse(any(a["type"]=="resultat_net" for a in inspecter_coherence_declarations(self.database)))
 
     def test_compteurs_repartition_ignorent_hb_sans_resultat(self):
         with duckdb.connect(self.database) as con:
             con.execute("UPDATE entreprise SET SYS_PRAT='SMT'")
-            con.execute("INSERT INTO passif (GREF_REGCOM,REF_LIG,MNT_NET_EXO) VALUES ('E1','HB','7')")
+            con.execute("INSERT INTO passif (NCC,CODE,MNT_NET_EXO) VALUES ('E1','HB','7')")
         with contextlib.redirect_stdout(io.StringIO()),fixtures.Acces_duckdb.session_sql():
             resultats=fixtures.Acces_duckdb.lancement_scripts_sql(self.database,"","",self.database,
                 ["code_repartition_CA_ResuNet2.sql","code_repartition_CA_ResuNet3.sql"])
@@ -298,9 +298,9 @@ class ConcordanceDeclarations(unittest.TestCase):
     def test_images_economiques_utilisent_le_meme_rn_normal_et_smt(self):
         self.resultat_fixture()
         with duckdb.connect(self.database) as con:
-            con.execute("UPDATE resultat SET MNT_NET_EXO='100' WHERE GREF_REGCOM='E1' AND REF_LIG='KX'")
+            con.execute("UPDATE resultat SET MNT_NET_EXO='100' WHERE NCC='E1' AND CODE='KX'")
         data=fixtures.image.load_enterprises_from_duckdb(self.database,niveau="activite")
-        resultats=dict(zip(data["NOM_ENT"],data["Resultat"]))
+        resultats=dict(zip(data["RAISON_SOCIALE"],data["Resultat"]))
         self.assertEqual(resultats["E1"],30)
         self.assertEqual(resultats["E2"],13)
 
@@ -308,7 +308,7 @@ class ConcordanceDeclarations(unittest.TestCase):
         import pandas as pd
         with duckdb.connect(self.database) as con:
             con.execute("UPDATE entreprise SET SYS_PRAT='SMT',VILLE_ENT='ABIDJAN'")
-            con.execute("INSERT INTO passif (GREF_REGCOM,REF_LIG,MNT_NET_EXO) VALUES ('E1','HB','7')")
+            con.execute("INSERT INTO passif (NCC,CODE,MNT_NET_EXO) VALUES ('E1','HB','7')")
         source=self.book("ACTIVITE A010101")
         self.run_function(moteur.resultat_secteur,source,["A010101"])
         data=fixtures.image.load_enterprises_from_duckdb(self.database,"activite")
@@ -329,8 +329,8 @@ class ConcordanceDeclarations(unittest.TestCase):
     def test_image_rn_zero_reste_zero_jusqua_analyse(self):
         with duckdb.connect(self.database) as con:
             con.execute("UPDATE entreprise SET SYS_PRAT='SMT',VILLE_ENT='ABIDJAN'")
-            con.execute("INSERT INTO resultat (GREF_REGCOM,REF_LIG,MNT_NET_EXO) VALUES ('E1','KZC','0')")
-            con.execute("INSERT INTO passif (GREF_REGCOM,REF_LIG,MNT_NET_EXO) VALUES ('E1','HB','7')")
+            con.execute("INSERT INTO resultat (NCC,CODE,MNT_NET_EXO) VALUES ('E1','KZC','0')")
+            con.execute("INSERT INTO passif (NCC,CODE,MNT_NET_EXO) VALUES ('E1','HB','7')")
         source=self.book("ACTIVITE A010101").workbook.active
         source["I125"]=0
         data=fixtures.image.load_enterprises_from_duckdb(self.database,"activite")
@@ -348,8 +348,8 @@ class ConcordanceDeclarations(unittest.TestCase):
     def test_kzc_seul_est_exporte_sans_reconstitution(self):
         with duckdb.connect(self.database) as con:
             con.execute("UPDATE entreprise SET SYS_PRAT='SMT',CTROL_ENT='ENTITE SOUS CONTROLE PRIVE NATIONAL'")
-            con.execute("INSERT INTO resultat (GREF_REGCOM,REF_LIG,MNT_NET_EXO) VALUES ('E1','KZC','31')")
-            con.execute("INSERT INTO ligne_resultat (REF_LIG) VALUES ('KZC')")
+            con.execute("INSERT INTO resultat (NCC,CODE,MNT_NET_EXO) VALUES ('E1','KZC','31')")
+            con.execute("INSERT INTO ligne_resultat (CODE) VALUES ('KZC')")
         for fonction,feuille,args,cellule in [
             (moteur.resultat,"CompteResultat",[],"F48"),
             (moteur.resultat_secteur,"ACTIVITE A010101",[["A010101"]],"I125"),

@@ -35,7 +35,7 @@ class CalculsTest(unittest.TestCase):
 
     def enterprise(self, conn, code):
         conn.execute(
-            "INSERT INTO entreprise (GREF_REGCOM, COD_CLS_ACTI, COD_SECT_ACTI, COD_DIV_ACTI, SYS_PRAT) VALUES (?, 'A01010101', 'A010101', 'A01', 'NORMAL')",
+            "INSERT INTO entreprise (NCC, COD_CLS_ACTI, COD_SECT_ACTI, COD_DIV_ACTI, SYS_PRAT) VALUES (?, 'A01010101', 'A010101', 'A01', 'NORMAL')",
             [code],
         )
 
@@ -52,10 +52,10 @@ class CalculsTest(unittest.TestCase):
     def ratio_fixture(self):
         with duckdb.connect(self.database) as conn:
             for ref, amount in [("AZ", 200), ("BZ", 1000), ("BI", 118)]:
-                conn.execute("INSERT INTO actif (GREF_REGCOM, REF_LIG, MNT_NET_EXO) VALUES ('E1', ?, ?)", [ref, str(amount)])
+                conn.execute("INSERT INTO actif (NCC, CODE, MNT_NET_EXO) VALUES ('E1', ?, ?)", [ref, str(amount)])
             for ref, amount in [("DD", 100), ("DP", 100), ("DZ", 1000), ("CA", 500)]:
-                conn.execute("INSERT INTO passif (GREF_REGCOM, REF_LIG, MNT_NET_EXO) VALUES ('E1', ?, ?)", [ref, str(amount)])
-            conn.execute("INSERT INTO resultat (GREF_REGCOM, REF_LIG, MNT_NET_EXO) VALUES ('E1', 'XB', '1180')")
+                conn.execute("INSERT INTO passif (NCC, CODE, MNT_NET_EXO) VALUES ('E1', ?, ?)", [ref, str(amount)])
+            conn.execute("INSERT INTO resultat (NCC, CODE, MNT_NET_EXO) VALUES ('E1', 'XB', '1180')")
 
     def ratios(self, selected=None):
         return self.run_function(
@@ -70,8 +70,8 @@ class CalculsTest(unittest.TestCase):
         with duckdb.connect(self.database) as conn:
             conn.execute("UPDATE entreprise SET CTROL_ENT='ENTITE SOUS CONTROLE PRIVE NATIONAL'")
             for rank, code in enumerate(codes):
-                conn.execute("INSERT INTO ligne_tft (REF_LIG, RANG) VALUES (?, ?)", [code, str(rank)])
-                conn.execute("INSERT INTO tft (GREF_REGCOM, REF_LIG, MNT_EXO) VALUES ('E1', ?, ?)", [code, str(amounts.get(code, 0))])
+                conn.execute("INSERT INTO ligne_tft (CODE, RANG) VALUES (?, ?)", [code, str(rank)])
+                conn.execute("INSERT INTO tft (NCC, CODE, MNT_EXO) VALUES ('E1', ?, ?)", [code, str(amounts.get(code, 0))])
 
     def test_tft_activite_aligne_variation_et_flux_operationnels_dans_export_image(self):
         self.tft_fixture()
@@ -116,27 +116,27 @@ class CalculsTest(unittest.TestCase):
         with duckdb.connect(self.database) as conn:
             self.enterprise(conn, "E2")
             for ref, amount in [("DD", 900), ("DP", 100), ("DZ", 1000)]:
-                conn.execute("INSERT INTO passif (GREF_REGCOM, REF_LIG, MNT_NET_EXO) VALUES ('E2', ?, ?)", [ref, str(amount)])
+                conn.execute("INSERT INTO passif (NCC, CODE, MNT_NET_EXO) VALUES ('E2', ?, ?)", [ref, str(amount)])
         self.assertEqual(self.ratios(["E1"])[2], [20.0])
 
     def test_autofinancement_charge_la_caf_du_tft(self):
         self.ratio_fixture()
         with duckdb.connect(self.database) as conn:
-            conn.execute("INSERT INTO tft (GREF_REGCOM, REF_LIG, MNT_EXO) VALUES ('E1', 'FA', '100')")
+            conn.execute("INSERT INTO tft (NCC, CODE, MNT_EXO) VALUES ('E1', 'FA', '100')")
         self.assertEqual(self.ratios()[5], [50.0])
 
     def test_dividendes_verses_rapportes_au_capital_sans_deduire_des_charges(self):
         self.ratio_fixture()
         with duckdb.connect(self.database) as conn:
-            conn.execute("INSERT INTO tft (GREF_REGCOM, REF_LIG, MNT_EXO) VALUES ('E1', 'FN', '-50')")
-            conn.execute("INSERT INTO resultat (GREF_REGCOM, REF_LIG, MNT_NET_EXO) VALUES ('E1', 'RN', '100'), ('E1', 'RL', '50')")
+            conn.execute("INSERT INTO tft (NCC, CODE, MNT_EXO) VALUES ('E1', 'FN', '-50')")
+            conn.execute("INSERT INTO resultat (NCC, CODE, MNT_NET_EXO) VALUES ('E1', 'RN', '100'), ('E1', 'RL', '50')")
         self.assertEqual(self.ratios()[19], [10.0])
 
     def test_smt_sans_tft_ne_fournit_pas_de_caf_ou_dividendes_inventes(self):
         self.ratio_fixture()
         with duckdb.connect(self.database) as conn:
-            conn.execute("UPDATE entreprise SET SYS_PRAT='SMT' WHERE GREF_REGCOM='E1'")
-            conn.execute("INSERT INTO resultat (GREF_REGCOM, REF_LIG, MNT_NET_EXO) VALUES ('E1', 'KX', '200')")
+            conn.execute("UPDATE entreprise SET SYS_PRAT='SMT' WHERE NCC='E1'")
+            conn.execute("INSERT INTO resultat (NCC, CODE, MNT_NET_EXO) VALUES ('E1', 'KX', '200')")
         ratios = self.ratios()
         self.assertEqual(ratios[5], [])
         self.assertEqual(ratios[19], [])
@@ -144,7 +144,7 @@ class CalculsTest(unittest.TestCase):
     def test_tft_renseigne_a_zero_reste_un_vrai_zero(self):
         self.ratio_fixture()
         with duckdb.connect(self.database) as conn:
-            conn.execute("INSERT INTO tft (GREF_REGCOM, REF_LIG, MNT_EXO) VALUES ('E1', 'FA', '0'), ('E1', 'FN', '0')")
+            conn.execute("INSERT INTO tft (NCC, CODE, MNT_EXO) VALUES ('E1', 'FA', '0'), ('E1', 'FN', '0')")
         ratios = self.ratios()
         self.assertEqual(ratios[5], [0.0])
         self.assertEqual(ratios[19], [0.0])
@@ -152,7 +152,7 @@ class CalculsTest(unittest.TestCase):
     def test_tft_ligne_sans_montant_reste_indisponible(self):
         self.ratio_fixture()
         with duckdb.connect(self.database) as conn:
-            conn.execute("INSERT INTO tft (GREF_REGCOM, REF_LIG) VALUES ('E1', 'FA'), ('E1', 'FN')")
+            conn.execute("INSERT INTO tft (NCC, CODE) VALUES ('E1', 'FA'), ('E1', 'FN')")
         ratios = self.ratios()
         self.assertEqual(ratios[5], [])
         self.assertEqual(ratios[19], [])
@@ -175,7 +175,7 @@ class CalculsTest(unittest.TestCase):
             for index, value in enumerate(values):
                 code = f"B{index}"
                 self.enterprise(conn, code)
-                conn.execute("INSERT INTO effectif_externe_facture (GREF_REGCOM, COD_CAT, TOT_EFECT_EXT) VALUES (?, 'YO', ?)", [code, str(value)])
+                conn.execute("INSERT INTO effectif_externe_facture (NCC, CODE, TOT_EFECT_EXT) VALUES (?, 'YO', ?)", [code, str(value)])
         book = self.book("RepartitionEffectif")
         self.run_function(moteur.RepartitionEffectif, book)
         sheet = book.workbook.active
@@ -185,7 +185,7 @@ class CalculsTest(unittest.TestCase):
 
     def test_facturation_externe_conserve_le_sexe_du_montant(self):
         with duckdb.connect(self.database) as conn:
-            conn.execute("INSERT INTO effectif_externe_facture (GREF_REGCOM, COD_CAT, FACT_M, FACT_F) VALUES ('E1', 'YH', '2000', '500')")
+            conn.execute("INSERT INTO effectif_externe_facture (NCC, CODE, FACT_M, FACT_F) VALUES ('E1', 'YH', '2000', '500')")
         book = self.book("ACTIVITE A010101")
         self.run_function(moteur.effectif_salaire_secteur, book, ["A010101"])
         sheet = book.workbook.active
@@ -194,8 +194,8 @@ class CalculsTest(unittest.TestCase):
 
     def test_premiere_tranche_resultat_ne_cree_pas_de_lignes_sans_activite(self):
         with duckdb.connect(self.database) as conn:
-            conn.execute("INSERT INTO resultat (GREF_REGCOM, REF_LIG, MNT_NET_EXO) VALUES ('E1', 'XB', '100')")
-            conn.execute("INSERT INTO resultat (GREF_REGCOM, REF_LIG, MNT_NET_EXO) VALUES ('E1', 'XI', '-200000000')")
+            conn.execute("INSERT INTO resultat (NCC, CODE, MNT_NET_EXO) VALUES ('E1', 'XB', '100')")
+            conn.execute("INSERT INTO resultat (NCC, CODE, MNT_NET_EXO) VALUES ('E1', 'XI', '-200000000')")
         book = self.book("RepartitionCa")
         book.workbook.create_sheet("RepartitionResultat")
         self.run_function(moteur.Chiffre_affaire_resultat_net_repartition, book)
@@ -205,7 +205,7 @@ class CalculsTest(unittest.TestCase):
 
     def test_chiffre_affaires_seul_ne_devient_pas_un_resultat_net(self):
         with duckdb.connect(self.database) as conn:
-            conn.execute("INSERT INTO resultat (GREF_REGCOM, REF_LIG, MNT_NET_EXO) VALUES ('E1', 'XB', '100')")
+            conn.execute("INSERT INTO resultat (NCC, CODE, MNT_NET_EXO) VALUES ('E1', 'XB', '100')")
         book = self.book("RepartitionCa")
         book.workbook.create_sheet("RepartitionResultat")
         self.run_function(moteur.Chiffre_affaire_resultat_net_repartition, book)
@@ -215,7 +215,7 @@ class CalculsTest(unittest.TestCase):
 
     def test_resultat_net_seul_ne_devient_pas_un_chiffre_affaires(self):
         with duckdb.connect(self.database) as conn:
-            conn.execute("INSERT INTO resultat (GREF_REGCOM, REF_LIG, MNT_NET_EXO) VALUES ('E1', 'XI', '100')")
+            conn.execute("INSERT INTO resultat (NCC, CODE, MNT_NET_EXO) VALUES ('E1', 'XI', '100')")
         book = self.book("RepartitionCa")
         book.workbook.create_sheet("RepartitionResultat")
         self.run_function(moteur.Chiffre_affaire_resultat_net_repartition, book)
@@ -230,22 +230,22 @@ class CalculsTest(unittest.TestCase):
     def test_resultat_normal_prioritaire_sur_les_lignes_smt_parasites(self):
         with duckdb.connect(self.database) as conn:
             for ref, amount in [("XI", 20), ("XB", 100), ("KX", 100), ("JA", 20)]:
-                conn.execute("INSERT INTO resultat (GREF_REGCOM, REF_LIG, MNT_NET_EXO) VALUES ('E1', ?, ?)", [ref, str(amount)])
+                conn.execute("INSERT INTO resultat (NCC, CODE, MNT_NET_EXO) VALUES ('E1', ?, ?)", [ref, str(amount)])
         rows = [row for row in self.repartition_query() if row[0] == "resu_net_id"]
         self.assertEqual([(row[2], row[3]) for row in rows], [("E1", 20.0)])
 
     def test_regle_du_systeme_pour_rn_ne_reduit_pas_le_ca_total_de_la_maquette(self):
         with duckdb.connect(self.database) as conn:
             conn.execute("UPDATE entreprise SET SYS_PRAT='SMT'")
-            conn.execute("INSERT INTO resultat (GREF_REGCOM, REF_LIG, MNT_NET_EXO) VALUES ('E1', 'XB', '100'), ('E1', 'KA', '50')")
+            conn.execute("INSERT INTO resultat (NCC, CODE, MNT_NET_EXO) VALUES ('E1', 'XB', '100'), ('E1', 'KA', '50')")
         rows = [row for row in self.repartition_query() if row[0] == "XB+KA+KB"]
         self.assertEqual([(row[2], row[3]) for row in rows], [("E1", 150.0)])
 
     def test_resultat_smt_calcule_depuis_resultat_malgre_hb(self):
         with duckdb.connect(self.database) as conn:
             conn.execute("UPDATE entreprise SET SYS_PRAT='SMT'")
-            conn.execute("INSERT INTO passif (GREF_REGCOM, REF_LIG, MNT_NET_EXO) VALUES ('E1', 'HB', '25')")
-            conn.execute("INSERT INTO resultat (GREF_REGCOM, REF_LIG, MNT_NET_EXO) VALUES ('E1', 'KX', '100'), ('E1', 'JA', '20'), ('E1', 'KZC', '-5')")
+            conn.execute("INSERT INTO passif (NCC, CODE, MNT_NET_EXO) VALUES ('E1', 'HB', '25')")
+            conn.execute("INSERT INTO resultat (NCC, CODE, MNT_NET_EXO) VALUES ('E1', 'KX', '100'), ('E1', 'JA', '20'), ('E1', 'KZC', '-5')")
         rows = [row for row in self.repartition_query() if row[0] == "resu_net_id"]
         self.assertEqual([(row[2], row[3]) for row in rows], [("E1", -5.0)])
 
@@ -253,18 +253,18 @@ class CalculsTest(unittest.TestCase):
         with duckdb.connect(self.database) as conn:
             conn.execute("UPDATE entreprise SET SYS_PRAT='SMT'")
             for ref, amount in [("KX", 100), ("JA", 40), ("JC", 10), ("VA", 20), ("VB", 10), ("VC", 3), ("JG", 5), ("KZC", -12)]:
-                conn.execute("INSERT INTO resultat (GREF_REGCOM, REF_LIG, MNT_NET_EXO) VALUES ('E1', ?, ?)", [ref, str(amount)])
+                conn.execute("INSERT INTO resultat (NCC, CODE, MNT_NET_EXO) VALUES ('E1', ?, ?)", [ref, str(amount)])
         rows = [row for row in self.repartition_query() if row[0] == "resu_net_id"]
         self.assertEqual([(row[2], row[3]) for row in rows], [("E1", -12.0)])
 
     def mixed_synthesis_book(self):
         with duckdb.connect(self.database) as conn:
             self.enterprise(conn, "E2")
-            conn.execute("UPDATE entreprise SET SYS_PRAT='SMT' WHERE GREF_REGCOM='E2'")
+            conn.execute("UPDATE entreprise SET SYS_PRAT='SMT' WHERE NCC='E2'")
             for rank, ref in enumerate(("XB", "TB", "XC", "RS", "RM", "KA", "KX")):
-                conn.execute("INSERT INTO ligne_resultat (REF_LIG, RANG) VALUES (?, ?)", [ref, str(rank)])
+                conn.execute("INSERT INTO ligne_resultat (CODE, RANG) VALUES (?, ?)", [ref, str(rank)])
             for code, ref, amount in [("E1", "XB", 100), ("E1", "TB", 100), ("E1", "XC", 100), ("E1", "RS", 20), ("E1", "RM", 10), ("E2", "KA", 100), ("E2", "KX", 100)]:
-                conn.execute("INSERT INTO resultat (GREF_REGCOM, REF_LIG, MNT_NET_EXO) VALUES (?, ?, ?)", [code, ref, str(amount)])
+                conn.execute("INSERT INTO resultat (NCC, CODE, MNT_NET_EXO) VALUES (?, ?, ?)", [code, ref, str(amount)])
         book = self.book("RepartionVA")
         book.workbook.create_sheet("CaStockageProduit")
         self.run_function(moteur.repartition_va_CaStockageProduit, book)
@@ -280,8 +280,8 @@ class CalculsTest(unittest.TestCase):
         with duckdb.connect(self.database) as conn:
             montants = [("XC", 100), ("RK", -50), ("RS", -20), ("RM", -10), ("RL", -15), ("RO", -5)]
             for rank, (ref, amount) in enumerate(montants):
-                conn.execute("INSERT INTO ligne_resultat (REF_LIG, RANG) VALUES (?, ?)", [ref, str(rank)])
-                conn.execute("INSERT INTO resultat (GREF_REGCOM, REF_LIG, MNT_NET_EXO) VALUES ('E1', ?, ?)", [ref, str(amount)])
+                conn.execute("INSERT INTO ligne_resultat (CODE, RANG) VALUES (?, ?)", [ref, str(rank)])
+                conn.execute("INSERT INTO resultat (NCC, CODE, MNT_NET_EXO) VALUES ('E1', ?, ?)", [ref, str(amount)])
         book = self.book("RepartionVA")
         book.workbook.create_sheet("CaStockageProduit")
         self.run_function(moteur.repartition_va_CaStockageProduit, book)
@@ -291,10 +291,10 @@ class CalculsTest(unittest.TestCase):
 
     def test_classement_va_nomme_les_entreprises_par_leur_raison_sociale(self):
         with duckdb.connect(self.database) as conn:
-            conn.execute("UPDATE entreprise SET NOM_ENT = 'ORANGE COTE D''IVOIRE SA', SIGLE_ENT = 'OCI' WHERE GREF_REGCOM = 'E1'")
+            conn.execute("UPDATE entreprise SET RAISON_SOCIALE = 'ORANGE COTE D''IVOIRE SA', SIGLE_ENT = 'OCI' WHERE NCC = 'E1'")
             self.enterprise(conn, "E2")
-            conn.execute("UPDATE entreprise SET SIGLE_ENT = 'SANS NOM' WHERE GREF_REGCOM = 'E2'")
-            conn.execute("INSERT INTO resultat (GREF_REGCOM, REF_LIG, MNT_NET_EXO) VALUES ('E1', 'XC', '100'), ('E2', 'XC', '50')")
+            conn.execute("UPDATE entreprise SET SIGLE_ENT = 'SANS NOM' WHERE NCC = 'E2'")
+            conn.execute("INSERT INTO resultat (NCC, CODE, MNT_NET_EXO) VALUES ('E1', 'XC', '100'), ('E2', 'XC', '50')")
         book = self.book("Classement")
         self.run_function(moteur.classement_VA, book)
         sheet = book.workbook["Classement"]
@@ -342,13 +342,58 @@ class NombresEntreprisesTest(unittest.TestCase):
         with duckdb.connect(self.database) as conn:
             conn.execute("INSERT INTO activites VALUES ('A01010201', 'Classe 2', 'A010102')")
             conn.execute("INSERT INTO secteur_activite VALUES ('A010102', 'Activité 2', 'A0101')")
-            conn.execute("INSERT INTO entreprise (GREF_REGCOM, COD_CLS_ACTI, COD_SECT_ACTI, SYS_PRAT) VALUES "
+            conn.execute("INSERT INTO entreprise (NCC, COD_CLS_ACTI, COD_SECT_ACTI, SYS_PRAT) VALUES "
                          "('E2', 'A01010201', 'A010102', 'SMT'), ('E3', 'A01010201', 'A010102', 'S.M.T.'), "
                          "('E4', '', '', 'NORMAL')")  # E4 : activité non renseignée, hors de toute unité
         nombres = moteur.nombres_entreprises_par_activite(self.database, self.database)
         self.assertEqual(moteur.repartition_systeme_comptable(nombres, ["A010101"]), [1, 1, 0])
         self.assertEqual(moteur.repartition_systeme_comptable(nombres, ["A010101", "A010102"]), [3, 1, 2])
         self.assertEqual(moteur.repartition_systeme_comptable(nombres, ["Z999999"]), [0, 0, 0])
+
+
+class PaysControleTest(unittest.TestCase):
+    """Pays de contrôle des feuilles ControleFinancier : égalités de parts départagées par la proximité."""
+
+    setUp = CalculsTest.setUp
+    enterprise = CalculsTest.enterprise
+    run_function = CalculsTest.run_function
+
+    # entreprise : (actionnaires [(pays, parts, montant)], pays attendu) ; capitaux distincts pour lire chaque décision.
+    CAS = {
+        "E1": ([("00", 50, 0), ("03", 50, 0)], "03"),          # capitaux privés avant capitaux publics
+        "E2": ([("53", 50, 0), ("27", 50, 0)], "27"),          # Benelux face à Liban-Syrie
+        "E3": ([("21", 10, 0), ("01", 10, 0)], "01"),          # Bénin face à Autres pays africains
+        "E4": ([("53", 5, 0), ("23", 5, 0)], "23"),            # France face à Liban-Syrie
+        "E5": ([("07", 30, 0), ("02", 30, 0)], "02"),          # pays voisin avant le reste de l'UEMOA
+        "E6": ([("24", 40, 10), ("25", 40, 90)], "25"),        # même rang (Italie, Allemagne) : montant des parts
+        "E7": ([("40", 0, 0), ("40", 0, 0)], "40"),            # parts à 0, une seule nationalité
+        "E8": ([("99", 7, 0), ("59", 7, 0)], "59"),            # Asie avant les autres pays
+        "E9": ([("23", 60, 0), ("03", 40, 0)], "23"),          # sans égalité, la majorité des parts décide
+        "E10": ([("24", 8, 90), ("23", 8, 10)], "23"),         # France devant les autres pays d'Europe
+        "E11": ([("39", 3, 0), ("30", 3, 0)], "30"),           # Autres européens hors UE devant Autres pays de l'UE
+        "E12": ([("21", 4, 0), ("20", 4, 0)], "20"),           # Afrique du Sud devant Autres pays africains
+        "E13": ([("59", 6, 0), ("52", 6, 0)], "52"),           # Inde devant Autres pays asiatiques
+    }
+
+    def test_pays_retenu_selon_la_proximite_avec_la_cote_d_ivoire(self):
+        codes = sorted({pays for actionnaires, _ in self.CAS.values() for pays, _, _ in actionnaires})
+        attendu = {}
+        with duckdb.connect(self.database) as conn:
+            conn.executemany("INSERT INTO pays (COD_PAYS, LIB_PAYS) VALUES (?, ?)", [(c, f"Pays {c}") for c in codes])
+            for rang, (code, (actionnaires, pays)) in enumerate(self.CAS.items()):
+                if code != "E1":
+                    self.enterprise(conn, code)
+                capital = 10 ** rang
+                conn.execute("INSERT INTO passif (NCC, CODE, MNT_NET_EXO) VALUES (?, 'CA', ?)", [code, str(capital)])
+                for ligne, (cod_pays, parts, montant) in enumerate(actionnaires, start=1):
+                    conn.execute("INSERT INTO note_13 (NCC, CODE, ACTIONNAIRE, COD_PAYS, NBRE_PART, MNT_TOT_PART) "
+                                 "VALUES (?, ?, ?, ?, ?, ?)", [code, str(ligne), f"Actionnaire {ligne}", cod_pays, str(parts), str(montant)])
+                attendu[pays] = attendu.get(pays, 0) + capital
+        with contextlib.redirect_stdout(io.StringIO()):
+            capitaux, nombres = Acces_duckdb.lancement_scripts_sql(
+                self.database, "", "", self.database, ["code_controlefinance1.sql", "code_controlefinance2.sql"])
+        self.assertEqual({pays: capital for pays, _, capital in capitaux}, attendu)
+        self.assertEqual([nombre for _, nombre in nombres], [len(attendu)])  # les deux scripts restent alignés
 
 
 SEUIL = moteur.MINIMUM_ENTREPRISES_RENTABILITE
@@ -364,10 +409,10 @@ class FortTauxRentabiliteTest(unittest.TestCase):
     run_function = CalculsTest.run_function
 
     def declarer(self, conn, code, activite, systeme="NORMAL", **montants):
-        conn.execute("INSERT INTO entreprise (GREF_REGCOM, COD_SECT_ACTI, SYS_PRAT) VALUES (?, ?, ?)", [code, activite, systeme])
+        conn.execute("INSERT INTO entreprise (NCC, COD_SECT_ACTI, SYS_PRAT) VALUES (?, ?, ?)", [code, activite, systeme])
         for ref, montant in montants.items():
             table = "actif" if ref in ("BZ", "GZ") else "resultat"
-            conn.execute(f"INSERT INTO {table} (GREF_REGCOM, REF_LIG, MNT_NET_EXO) VALUES (?, ?, ?)", [code, ref, str(montant)])
+            conn.execute(f"INSERT INTO {table} (NCC, CODE, MNT_NET_EXO) VALUES (?, ?, ?)", [code, ref, str(montant)])
 
     def produire(self):
         with duckdb.connect(self.database) as conn:
@@ -379,7 +424,7 @@ class FortTauxRentabiliteTest(unittest.TestCase):
             # au même taux de 15 % que l'activité, pour atteindre le seuil sans changer les ratios attendus.
             for ref, montant in {"XD": 3e8, "BZ": 1e9, "XB": 3e9, "XI": 1.5e8}.items():
                 table = "actif" if ref == "BZ" else "resultat"
-                conn.execute(f"INSERT INTO {table} (GREF_REGCOM, REF_LIG, MNT_NET_EXO) VALUES ('E1', ?, ?)", [ref, str(montant)])
+                conn.execute(f"INSERT INTO {table} (NCC, CODE, MNT_NET_EXO) VALUES ('E1', ?, ?)", [ref, str(montant)])
             self.declarer(conn, "E2", "A010101", XD=1e8, BZ=1e9, XB=1e9, XI=5e7)
             self.declarer(conn, "E3", "A010101", XD=2e8, BZ=2e9, XI=1e8)
             for i in range(4, SEUIL + 1):

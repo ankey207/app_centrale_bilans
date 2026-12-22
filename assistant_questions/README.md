@@ -9,12 +9,12 @@ indicateurs, sans se limiter à ces produits.
 ## Plusieurs exercices
 
 La base peut contenir plusieurs exercices comptables. Chaque modèle SLayer est à la maille
-**entreprise × exercice** (colonne `exercice`, tirée de `AN_EXO`), et les jointures portent sur
+**entreprise × exercice** (colonne `exercice`, tirée de `EXERCICE`), et les jointures portent sur
 l'entreprise et l'exercice. Sans précision dans la question, l'assistant prend le **dernier exercice**
 disponible et le dit ; les évolutions d'un exercice à l'autre utilisent `date_exercice` (taux avec
 `change_pct`). La liste des exercices est lue dans la base au démarrage.
 
-La fiche `entreprise` peut être millésimée (colonne `AN_EXO`, une ligne par entreprise et par exercice) :
+La fiche `entreprise` peut être millésimée (colonne `EXERCICE`, une ligne par entreprise et par exercice) :
 c'est la forme recommandée pour une base de plusieurs exercices. Sans cette colonne, la fiche vaut pour
 chaque exercice où l'entreprise a déposé un bilan ou un compte de résultat, et une entreprise sans dépôt
 est rattachée au dernier exercice. `configurer_slayer.py` détecte la forme de la base et enregistre le SQL le plus
@@ -27,12 +27,15 @@ L'assistant travaille sur une base **déjà apurée en amont** : il ne corrige, 
 aucune donnée, et la base est ouverte en lecture seule.
 
 - **Lecture stricte** : un montant est lu tel quel (`try_cast(... AS DOUBLE)`) ; un nombre mal écrit (espace ou virgule
-  dans le nombre, texte, NaN) n'est pas réinterprété. L'exercice est lu tel quel dans `AN_EXO`.
+  dans le nombre, texte, NaN) n'est pas réinterprété. L'exercice est lu tel quel dans `EXERCICE`.
 - **Contrôle de `configurer_slayer.py`** : avant toute modification, il vérifie que la base reçue est propre : aucun
-  montant illisible (valeur non vide qui n'est pas un nombre fini) et aucune ligne sans exercice valide (`AN_EXO`
+  montant illisible (valeur non vide qui n'est pas un nombre fini) et aucune ligne sans exercice valide (`EXERCICE`
   absent ou qui n'est pas une année entre 1960 et 2100). Sinon il liste les anomalies (table, colonne, nombre de lignes
   et d'entreprises, exemples) et **s'arrête** : la base de connaissances existante reste intacte. L'apurement se fait
   en amont, puis la base corrigée est rechargée.
+- **Formes juridiques** : les libellés viennent de la table `forme_juridique` de la base (dictionnaire
+  `data/reference/FORME_JURIDIQUE.xlsx`, codes 0 à 12). Sans ce dictionnaire, la construction s'arrête. Un code déclaré
+  absent du dictionnaire est classé « Autre forme juridique » et signalé à la construction.
 - **Chiffres d'affaires négatifs** : conservés dans les totaux et exclus des répartitions par tranche de CA, comme dans
   la feuille RepartitionCa de la Centrale ; signalés par `configurer_slayer.py` et par une alerte de l'interface.
 - **Ville** : celle déclarée, sans correction ni regroupement.
@@ -56,7 +59,7 @@ Le modèle de langage **ne voit jamais les données**.
 | Fichier | Rôle |
 |---|---|
 | `configurer_slayer.py` | Construit la base de connaissances SLayer : source de données, modèles et jointures, colonnes calculées et mesures (règles de calcul), mémoires métier et requêtes types. |
-| `referentiel.py` | Libellés officiels des postes de la liasse, codes des notes, formes juridiques, catégories d'effectifs, zones de pays, et liste des colonnes de nomenclature autorisées. |
+| `referentiel.py` | Libellés officiels des postes de la liasse, codes des notes, régimes fiscaux, catégories d'effectifs, zones de pays, et liste des colonnes de nomenclature autorisées. |
 | `agent.py` | Dialogue avec DeepSeek, outils sans données, validation et exécution des requêtes. |
 | `app.py` | Interface Streamlit. |
 | `controle_donnees.py` | Contrôle local des charges extrêmes et avertissement ; les montants restent dans les calculs et ne sont pas transmis au modèle. |

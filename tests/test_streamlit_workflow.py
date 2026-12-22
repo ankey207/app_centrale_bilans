@@ -271,13 +271,13 @@ class SelectionAndImageTrackingTests(unittest.TestCase):
                     ('A0201', 'Groupe de secours', 'A02'),
                     ('B0301', 'Groupe sans entreprise', 'B03');
                 INSERT INTO entreprise
-                    (GREF_REGCOM, COD_CLS_ACTI, COD_SECT_ACTI, COD_DIV_ACTI,
-                     NOM_ENT, VILLE_ENT, COD_FRM_JUR, SYS_PRAT)
+                    (NCC, COD_CLS_ACTI, COD_SECT_ACTI, COD_DIV_ACTI,
+                     RAISON_SOCIALE, VILLE_ENT, COD_FRM_JUR, SYS_PRAT)
                 VALUES
                     ('E1', 'CLASS_A', 'B030101', 'FAUX', 'Classe prioritaire', 'ABIDJAN', '3', 'NORMAL'),
                     ('E2', 'INCONNUE', ' A020103 ', 'FAUX', 'Secteur de secours', 'ABIDJAN', '3', 'NORMAL'),
                     ('E3', NULL, NULL, NULL, 'Non renseignee', 'ABIDJAN', '3', 'NORMAL');
-                INSERT INTO resultat (GREF_REGCOM, REF_LIG, MNT_NET_EXO, AN_EXO)
+                INSERT INTO resultat (NCC, CODE, MNT_NET_EXO, EXERCICE)
                 VALUES ('E1', 'XB', '100', '2024'), ('E2', 'XB', '200', '2024');
             """)
         self.original_database = self.database.read_bytes()

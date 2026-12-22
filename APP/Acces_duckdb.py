@@ -127,6 +127,9 @@ def _prepare_query(query: str, replace: list | None = None) -> str:
     if "{{contributions_ca_rn}}" in query:
         from declarations_comptables import contributions_ca_rn_sql
         query = query.replace("{{contributions_ca_rn}}", contributions_ca_rn_sql())
+    if "{{proximite_pays}}" in query:
+        from declarations_comptables import proximite_pays_sql
+        query = query.replace("{{proximite_pays}}", proximite_pays_sql())
     if replace:
         search_value = "" if replace[0] is None else str(replace[0])
         replacement_value = "" if replace[1] is None else str(replace[1])

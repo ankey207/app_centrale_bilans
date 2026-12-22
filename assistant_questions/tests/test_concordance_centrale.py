@@ -44,37 +44,37 @@ class ConcordanceRatios(unittest.TestCase):
         with duckdb.connect(self.base) as con:
             con.execute((RACINE / "preparer_base_duckdb/create_required_duckdb_tables.sql").read_text(encoding="utf-8"))
             # Comme dans une base migrée, chaque ligne de données porte son exercice.
-            for (table,) in con.execute("SELECT table_name FROM information_schema.columns WHERE column_name = 'AN_EXO'").fetchall():
-                con.execute(f"ALTER TABLE {table} ALTER COLUMN AN_EXO SET DEFAULT '2024'")
+            for (table,) in con.execute("SELECT table_name FROM information_schema.columns WHERE column_name = 'EXERCICE'").fetchall():
+                con.execute(f"ALTER TABLE {table} ALTER COLUMN EXERCICE SET DEFAULT '2024'")
             con.execute("INSERT INTO activites VALUES ('A01010101', 'Classe test', 'A010101')")
             con.execute("INSERT INTO secteur_activite VALUES ('A010101', 'Activité test', 'A0101')")
             con.execute("INSERT INTO sous_division_activite VALUES ('A0101', 'Groupe test', 'A01')")
-            con.execute("INSERT INTO ligne_comp_charges (NO_CPTE, CONSO_INTER) VALUES ('6051', '1.0'), ('6011', '0.0')")
+            con.execute("INSERT INTO ligne_comp_charges (CODE, CONSO_INTER) VALUES ('6051', '1.0'), ('6011', '0.0')")
             self.entreprise(con, "N1", "NORMAL", NORMAL)
             self.entreprise(con, "S1", "SMT", SMT)
             # Charges de personnel non déclarées (case vide) : comptées 0 comme dans les tableaux.
             self.entreprise(con, "N2", "NORMAL", {"resultat": {"XB": 400, "RK": "", "RA": -100, "XI": -10}, "passif": {"CA": 0}})
             # CA nul : exclu des ratios rapportés au CA.
             self.entreprise(con, "N3", "NORMAL", {"resultat": {"XB": 0, "RK": -50, "XC": 30}})
-            con.execute("""INSERT INTO comp_charges (NO_CPTE, GREF_REGCOM, MNT_CHRG_EXO, COD_SYST)
+            con.execute("""INSERT INTO comp_charges (CODE, NCC, MNT_CHRG_EXO, COD_SYST)
                            VALUES ('6051', 'N1', '25', 'N'), ('6011', 'N1', '999', 'N'), ('RM', 'N1', '12', 'N'), ('6051', 'S1', '7', 'S')""")
-            con.execute("""INSERT INTO note_03c_t3 (REF_LIG, GREF_REGCOM, AMORT_TOT) VALUES ('13', 'N1', '120'), ('14', 'N1', '180')""")
-            con.execute("""INSERT INTO note_28 (REF_LIG, GREF_REGCOM, PROV_FIN_EXO, PROV_DEB_EXO, AUG_EXPL)
+            con.execute("""INSERT INTO note_03c_t3 (CODE, NCC, AMORT_TOT) VALUES ('13', 'N1', '120'), ('14', 'N1', '180')""")
+            con.execute("""INSERT INTO note_28 (CODE, NCC, PROV_FIN_EXO, PROV_DEB_EXO, AUG_EXPL)
                            VALUES ('1', 'N1', '30', '0', '0'), ('15', 'N1', '10', '0', '1'), ('4', 'N1', '999', '0', '0')""")
-            con.execute("UPDATE actif SET MNT_BRUT_EXO = '500' WHERE GREF_REGCOM = 'N1' AND REF_LIG = 'AI'")
+            con.execute("UPDATE actif SET MNT_BRUT_EXO = '500' WHERE NCC = 'N1' AND CODE = 'AI'")
             for code, categorie, total, nat_h, nat_f in [("N1", "YO", 40, 30, 6), ("N1", "YH", 4, 1, 1), ("S1", "YO", 5, 5, None)]:
-                con.execute("""INSERT INTO effectif_externe_facture (GREF_REGCOM, COD_CAT, TOT_EFECT_EXT, EFECT_NAT_M_EXT, EFECT_NAT_F_EXT)
+                con.execute("""INSERT INTO effectif_externe_facture (NCC, CODE, TOT_EFECT_EXT, EFECT_NAT_M_EXT, EFECT_NAT_F_EXT)
                                VALUES (?, ?, ?, ?, ?)""", [code, categorie, str(total), str(nat_h), None if nat_f is None else str(nat_f)])
-            con.execute("""INSERT INTO effectif_interne_salaire (GREF_REGCOM, COD_CAT, TOT_EFECT_INT, EFECT_NAT_M_INT, EFECT_NAT_F_INT)
+            con.execute("""INSERT INTO effectif_interne_salaire (NCC, CODE, TOT_EFECT_INT, EFECT_NAT_M_INT, EFECT_NAT_F_INT)
                            VALUES ('N1', 'YA', '6', '3', '1')""")
 
     def entreprise(self, con, code, systeme, etats):
-        con.execute("INSERT INTO entreprise (GREF_REGCOM, NOM_ENT, COD_CLS_ACTI, COD_SECT_ACTI, COD_DIV_ACTI, SYS_PRAT) "
+        con.execute("INSERT INTO entreprise (NCC, RAISON_SOCIALE, COD_CLS_ACTI, COD_SECT_ACTI, COD_DIV_ACTI, SYS_PRAT) "
                     "VALUES (?, ?, 'A01010101', 'A010101', 'A01', ?)", [code, code, systeme])
         for table, montants in etats.items():
             colonne = "MNT_EXO" if table == "tft" else "MNT_NET_EXO"
             for ligne, montant in montants.items():
-                con.execute(f"INSERT INTO {table} (GREF_REGCOM, REF_LIG, {colonne}) VALUES (?, ?, ?)", [code, ligne, str(montant)])
+                con.execute(f"INSERT INTO {table} (NCC, CODE, {colonne}) VALUES (?, ?, ?)", [code, ligne, str(montant)])
 
     def moteur(self):
         with contextlib.redirect_stdout(io.StringIO()), Acces_duckdb.session_sql():

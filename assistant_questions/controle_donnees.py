@@ -25,7 +25,7 @@ def inspecter_charges(base: str | Path, seuil: float = 1e18) -> ControleCharges:
     with duckdb.connect(str(base), read_only=True) as con:
         lignes = con.execute(f"""
             WITH charges AS (
-                SELECT trim(NO_CPTE) AS compte, {num('MNT_CHRG_EXO')} AS montant
+                SELECT trim(CODE) AS compte, {num('MNT_CHRG_EXO')} AS montant
                 FROM (SELECT DISTINCT * FROM comp_charges)
             )
             SELECT compte, count(*), max(abs(montant))
@@ -48,17 +48,17 @@ class ControleExercices:
 
 
 def inspecter_exercices(base: str | Path) -> ControleExercices:
-    """Lignes dont l'exercice (AN_EXO) est absent ou n'est pas une année plausible : l'assistant les ignore."""
+    """Lignes dont l'exercice (EXERCICE) est absent ou n'est pas une année plausible : l'assistant les ignore."""
     from configurer_slayer import TABLES_MILLESIMEES, annee_valide
     with duckdb.connect(str(base), read_only=True) as con:
         presentes = {ligne[0] for ligne in con.execute(
-            "SELECT table_name FROM information_schema.columns WHERE column_name = 'AN_EXO'").fetchall()}
+            "SELECT table_name FROM information_schema.columns WHERE column_name = 'EXERCICE'").fetchall()}
         tables = [t for t in TABLES_MILLESIMEES if t in presentes]
         if not tables:
             return ControleExercices(0, 0, ())
-        union = " UNION ALL ".join(f"SELECT '{t}' AS source, GREF_REGCOM FROM {t} WHERE ({annee_valide('AN_EXO')}) IS NULL"
+        union = " UNION ALL ".join(f"SELECT '{t}' AS source, NCC FROM {t} WHERE ({annee_valide('EXERCICE')}) IS NULL"
                                    for t in tables)
-        lignes, entreprises = con.execute(f"SELECT count(*), count(DISTINCT GREF_REGCOM) FROM ({union})").fetchone()
+        lignes, entreprises = con.execute(f"SELECT count(*), count(DISTINCT NCC) FROM ({union})").fetchone()
         sources = tuple(r[0] for r in con.execute(f"SELECT DISTINCT source FROM ({union}) ORDER BY 1").fetchall())
     return ControleExercices(lignes, entreprises, sources)
 

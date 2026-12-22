@@ -20,8 +20,8 @@ class ControleDonnees(unittest.TestCase):
     def test_charge_extreme_signalee_et_conservee_dans_le_modele(self):
         con = base_test(self.base)
         entreprise(con, "test")
-        inserer(con, "comp_charges", GREF_REGCOM="test", NO_CPTE="RM", MNT_CHRG_EXO="3e24")
-        inserer(con, "comp_charges", GREF_REGCOM="test", NO_CPTE="6051", MNT_CHRG_EXO="100")
+        inserer(con, "comp_charges", NCC="test", CODE="RM", MNT_CHRG_EXO="3e24")
+        inserer(con, "comp_charges", NCC="test", CODE="6051", MNT_CHRG_EXO="100")
         con.close()
         avant = self.base.read_bytes()
         r = self.controle()
@@ -36,7 +36,7 @@ class ControleDonnees(unittest.TestCase):
 
     def test_absence_de_charge_extreme_ne_produit_pas_dalerte(self):
         con = base_test(self.base)
-        inserer(con, "comp_charges", GREF_REGCOM="test", NO_CPTE="RM", MNT_CHRG_EXO="1234.50")
+        inserer(con, "comp_charges", NCC="test", CODE="RM", MNT_CHRG_EXO="1234.50")
         con.close()
         r = self.controle()
         self.assertEqual(r.nombre, 0)

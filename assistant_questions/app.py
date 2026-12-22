@@ -122,7 +122,7 @@ def afficher_avertissement_exercices():
     if controle.lignes:
         st.warning(
             f"{controle.lignes} ligne(s) de {controle.entreprises} entreprise(s) (table(s) : {', '.join(controle.tables)}) "
-            "n'ont pas d'exercice valide (AN_EXO absent ou qui n'est pas une année). L'assistant les ignore : "
+            "n'ont pas d'exercice valide (EXERCICE absent ou qui n'est pas une année). L'assistant les ignore : "
             "corrigez la source pour les inclure.",
             title="Exercice non renseigné",
         )

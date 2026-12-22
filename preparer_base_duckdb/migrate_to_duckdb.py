@@ -73,6 +73,7 @@ REFERENCE_SOURCE_FILES = {
     "ligne_cat_prof": DATA_INVARIABLE_DIR / "LIGNE_CAT_PROF.xlsx",
     "ligne_comp_charges": DATA_INVARIABLE_DIR / "LIGNE_COMP_CHARGES.xlsx",
     "pays": DATA_INVARIABLE_DIR / "PAYS.xlsx",
+    "forme_juridique": DATA_INVARIABLE_DIR / "FORME_JURIDIQUE.xlsx",
 }
 
 SOURCE_FILES = {
@@ -82,27 +83,28 @@ SOURCE_FILES = {
 
 
 TABLE_COLUMNS = {
-    "actif": ["REF_LIG", "AN_EXO", "GREF_REGCOM1", "MNT_BRUT_EXO", "MNT_AMORT_DEPR_EXO", "MNT_NET_EXO", "MNT_NET_EXO_PRE", "CODE_NOTE", "COD_SYST", "GREF_REGCOM", "NOM_ENT"],
-    "passif": ["REF_LIG", "AN_EXO", "GREF_REGCOM1", "MNT_NET_EXO", "MNT_NET_EXO_PRE", "CODE_NOTE", "COD_SYST", "GREF_REGCOM", "NOM_ENT"],
-    "tft": ["REF_LIG", "AN_EXO", "GREF_REGCOM1", "MNT_EXO", "MNT_EXO_PRE", "CODE_NOTE", "COD_SYST", "GREF_REGCOM", "NOM_ENT"],
-    "resultat": ["REF_LIG", "AN_EXO", "GREF_REGCOM1", "MNT_NET_EXO", "MNT_NET_EXO_PRE", "CODE_NOTE", "COD_SYST", "GREF_REGCOM", "NOM_ENT"],
-    "effectif_interne_salaire": ["AN_EXO", "COD_CAT", "GREF_REGCOM1", "EFECT_NAT_M_INT", "EFECT_NAT_F_INT", "EFECT_UEMOA_M_INT", "EFECT_UEMOA_F_INT", "EFECT_HORS_UEMOA_M_INT", "EFECT_HORS_UEMOA_F_INT", "TOT_EFECT_INT", "SAL_NAT_M", "SAL_NAT_F", "SAL_UEMOA_M", "SAL_UEMOA_F", "SAL_HORS_UEMOA_M", "SAL_HORS_UEMOA_F", "TOT_SAL", "GREF_REGCOM", "NOM_ENT", "COD_SYST"],
-    "effectif_externe_facture": ["AN_EXO", "COD_CAT", "GREF_REGCOM1", "EFECT_NAT_M_EXT", "EFECT_NAT_F_EXT", "EFECT_UEMOA_M_EXT", "EFECT_UEMOA_F_EXT", "EFECT_HORS_UEMOA_M_EXT", "EFECT_HORS_UEMOA_F_EXT", "TOT_EFECT_EXT", "FACT_M", "FACT_F", "GREF_REGCOM", "NOM_ENT", "COD_SYST"],
-    "entreprise": ["GREF_REGCOM1", "RC", "COD_DIV_ACTI", "COD_SECT_ACTI", "COD_CLS_ACTI", "COD_PAYS", "COD_REGIM_FISC", "COD_FRM_JUR", "GREF_REGCOM", "NOM_ENT", "SIGLE_ENT", "NO_CAIS_SOCIAL", "CP_ENT", "BP_ENT", "VILLE_ENT", "ADR_GEO_ENT", "ETAT_FNCE_CERT", "NOM_SIGNA", "QLTE_SIGNA", "CTACT_INFO", "CTACT_CPTA", "PRE_AN_EXO", "CTROL_ENT", "CAPA_PROD_UTIL", "NBR_ETS_PAYS", "NBR_ETS_HPAYS", "SYS_PRAT", "LIB_ACTI", "NUM_CAS", "IDENTIFIANT"],
+    "actif": ["CODE", "EXERCICE", "GREF_REGCOM1", "MNT_BRUT_EXO", "MNT_AMORT_DEPR_EXO", "MNT_NET_EXO", "MNT_NET_EXO_PRE", "CODE_NOTE", "COD_SYST", "NCC", "RAISON_SOCIALE"],
+    "passif": ["CODE", "EXERCICE", "GREF_REGCOM1", "MNT_NET_EXO", "MNT_NET_EXO_PRE", "CODE_NOTE", "COD_SYST", "NCC", "RAISON_SOCIALE"],
+    "tft": ["CODE", "EXERCICE", "GREF_REGCOM1", "MNT_EXO", "MNT_EXO_PRE", "CODE_NOTE", "COD_SYST", "NCC", "RAISON_SOCIALE"],
+    "resultat": ["CODE", "EXERCICE", "GREF_REGCOM1", "MNT_NET_EXO", "MNT_NET_EXO_PRE", "CODE_NOTE", "COD_SYST", "NCC", "RAISON_SOCIALE"],
+    "effectif_interne_salaire": ["EXERCICE", "CODE", "GREF_REGCOM1", "EFECT_NAT_M_INT", "EFECT_NAT_F_INT", "EFECT_UEMOA_M_INT", "EFECT_UEMOA_F_INT", "EFECT_HORS_UEMOA_M_INT", "EFECT_HORS_UEMOA_F_INT", "TOT_EFECT_INT", "SAL_NAT_M", "SAL_NAT_F", "SAL_UEMOA_M", "SAL_UEMOA_F", "SAL_HORS_UEMOA_M", "SAL_HORS_UEMOA_F", "TOT_SAL", "NCC", "RAISON_SOCIALE", "COD_SYST"],
+    "effectif_externe_facture": ["EXERCICE", "CODE", "GREF_REGCOM1", "EFECT_NAT_M_EXT", "EFECT_NAT_F_EXT", "EFECT_UEMOA_M_EXT", "EFECT_UEMOA_F_EXT", "EFECT_HORS_UEMOA_M_EXT", "EFECT_HORS_UEMOA_F_EXT", "TOT_EFECT_EXT", "FACT_M", "FACT_F", "NCC", "RAISON_SOCIALE", "COD_SYST"],
+    "entreprise": ["GREF_REGCOM1", "RC", "COD_DIV_ACTI", "COD_SECT_ACTI", "COD_CLS_ACTI", "COD_PAYS", "COD_REGIM_FISC", "COD_FRM_JUR", "NCC", "RAISON_SOCIALE", "EXERCICE", "SIGLE_ENT", "NO_CAIS_SOCIAL", "CP_ENT", "BP_ENT", "VILLE_ENT", "ADR_GEO_ENT", "ETAT_FNCE_CERT", "NOM_SIGNA", "QLTE_SIGNA", "CTACT_INFO", "CTACT_CPTA", "PRE_AN_EXO", "CTROL_ENT", "CAPA_PROD_UTIL", "NBR_ETS_PAYS", "NBR_ETS_HPAYS", "SYS_PRAT", "LIBELLE_ACTIVITE", "NUM_CAS", "IDENTIFIANT"],
     "activites": ["COD_CLS_ACTI", "LIB_CLS_ACTI", "COD_SECT_ACTI"],
     "secteur_activite": ["COD_SECT_ACTI", "LIB_SECT_ACTI", "COD_SDIV_ACTI"],
     "sous_division_activite": ["COD_SDIV_ACTI", "LIB_SDIV_ACTI", "COD_DIV_ACTI"],
-    "comp_charges": ["NO_CPTE", "AN_EXO", "GREF_REGCOM", "MNT_CHRG_EXO", "MNT_CHRG_EXO_PRE", "VARIA_VAL", "VARIA_TX", "COD_SYST", "NO_CPTE_CTRIB", "UNIT_MESURE_ACTI", "COD_SECT_ACTI"],
-    "note_03c_t3": ["REF_LIG", "AN_EXO", "GREF_REGCOM1", "MNT_AMORT_DEB_EXO", "AUG_DOTA_EXO", "DIM_AMORT_ELT_SORTI", "DIM_REPRISE_AMORT", "DIM_VIRE_POST", "AMORT_TOT", "COD_SYST", "GREF_REGCOM", "NOM_ENT"],
-    "note_13": ["REF_LIG", "AN_EXO", "GREF_REGCOM1", "RAISON_SOCIALE", "NCC_CAPI", "COD_PAYS", "COD_PAYS_AUTRE", "PAYS_RESIDENCE", "NAT_ACT_PART", "NBRE_PART", "VALNOMI_PART", "MNT_TOT_PART", "CESSION_REMB_EXO", "COD_SYST", "TX_CAPI_ACTION", "GREF_REGCOM", "NOM_ENT"],
-    "note_28": ["REF_LIG", "AN_EXO", "GREF_REGCOM1", "PROV_DEB_EXO", "AUG_EXPL", "AUG_FINAN", "AUG_HAO", "DIM_EXPL", "DIM_FINAN", "DIM_HAO", "PROV_FIN_EXO", "COD_SYST", "GREF_REGCOM", "NOM_ENT"],
-    "ligne_actifs": ["REF_LIG", "LIB_LIG", "NOTE", "COD_SYST", "REFGRAS", "RANG"],
-    "ligne_passifs": ["REF_LIG", "LIB_LIG", "NOTE", "COD_SYST", "REFGRAS", "RANG"],
-    "ligne_resultat": ["REF_LIG", "LIB_LIG", "RMQ", "SENS", "NOTE", "COD_SYST", "REFGRAS", "RANG"],
-    "ligne_tft": ["REF_LIG", "LIB_LIG", "RMQ", "NOTE", "COD_SYST", "REFGRAS", "RANG"],
-    "ligne_cat_prof": ["REF_LIG", "COD_CAT", "NOM_CAT", "PERSONNEL_PROPRE", "COD_SYST", "REFGRAS"],
-    "ligne_comp_charges": ["NO_CPTE", "REF_CHRG", "LIB_CHRG", "COD_SYST", "TABLEAU", "REFGRAS", "RANG", "CONSO_INTER", "COMPL_NOTE_33"],
+    "comp_charges": ["CODE", "EXERCICE", "NCC", "MNT_CHRG_EXO", "MNT_CHRG_EXO_PRE", "VARIA_VAL", "VARIA_TX", "COD_SYST", "NO_CPTE_CTRIB", "UNIT_MESURE_ACTI", "COD_SECT_ACTI"],
+    "note_03c_t3": ["CODE", "EXERCICE", "GREF_REGCOM1", "MNT_AMORT_DEB_EXO", "AUG_DOTA_EXO", "DIM_AMORT_ELT_SORTI", "DIM_REPRISE_AMORT", "DIM_VIRE_POST", "AMORT_TOT", "COD_SYST", "NCC", "RAISON_SOCIALE"],
+    "note_13": ["CODE", "EXERCICE", "GREF_REGCOM1", "ACTIONNAIRE", "NCC_CAPI", "COD_PAYS", "COD_PAYS_AUTRE", "PAYS_RESIDENCE", "NAT_ACT_PART", "NBRE_PART", "VALNOMI_PART", "MNT_TOT_PART", "CESSION_REMB_EXO", "COD_SYST", "TX_CAPI_ACTION", "NCC", "RAISON_SOCIALE"],
+    "note_28": ["CODE", "EXERCICE", "GREF_REGCOM1", "PROV_DEB_EXO", "AUG_EXPL", "AUG_FINAN", "AUG_HAO", "DIM_EXPL", "DIM_FINAN", "DIM_HAO", "PROV_FIN_EXO", "COD_SYST", "NCC", "RAISON_SOCIALE"],
+    "ligne_actifs": ["CODE", "LIB_LIG", "NOTE", "COD_SYST", "REFGRAS", "RANG"],
+    "ligne_passifs": ["CODE", "LIB_LIG", "NOTE", "COD_SYST", "REFGRAS", "RANG"],
+    "ligne_resultat": ["CODE", "LIB_LIG", "RMQ", "SENS", "NOTE", "COD_SYST", "REFGRAS", "RANG"],
+    "ligne_tft": ["CODE", "LIB_LIG", "RMQ", "NOTE", "COD_SYST", "REFGRAS", "RANG"],
+    "ligne_cat_prof": ["RANG", "CODE", "NOM_CAT", "PERSONNEL_PROPRE", "COD_SYST", "REFGRAS"],
+    "ligne_comp_charges": ["CODE", "REF_CHRG", "LIB_CHRG", "COD_SYST", "TABLEAU", "REFGRAS", "RANG", "CONSO_INTER", "COMPL_NOTE_33"],
     "pays": ["COD_PAYS", "LIB_PAYS", "ORG_PAYS"],
+    "forme_juridique": ["CODE", "LIBELLE"],
 }
 
 
@@ -130,26 +132,51 @@ NUMERIC_COLUMNS = {
 # sans tenir compte de la casse ('k66000201' = 'K66000201'), DuckDB non :
 # on les met en majuscules pour conserver le meme resultat.
 CODE_COLUMNS = {
-    "GREF_REGCOM", "GREF_REGCOM1", "REF_LIG", "COD_CAT", "NO_CPTE",
+    "NCC", "GREF_REGCOM1", "CODE",
     "COD_CLS_ACTI", "COD_SECT_ACTI", "COD_SDIV_ACTI", "COD_DIV_ACTI",
     "COD_PAYS", "SYS_PRAT", "CTROL_ENT",
 }
 
 
+# Noms de colonnes communs a toutes les tables : NCC (identifiant de l'entreprise),
+# RAISON_SOCIALE, EXERCICE et CODE (poste comptable, ligne ou categorie). Les anciens
+# noms restent acceptes : fichiers des exercices precedents et fichiers de reference
+# LIGNE_* (REF_LIG, COD_CAT, NO_CPTE).
+ANCIENS_NOMS = {
+    "GREF_REGCOM": "NCC",
+    "NOM_ENT": "RAISON_SOCIALE",
+    "AN_EXO": "EXERCICE",
+    "REF_LIG": "CODE",
+    "COD_CAT": "CODE",
+    "NO_CPTE": "CODE",
+}
+
+
+# Alias propres a une table, appliques avant ANCIENS_NOMS.
 COLUMN_ALIASES = {
+    "actif": {
+        "COD_SYS": "COD_SYST",
+    },
+    "passif": {
+        "COD_SYS": "COD_SYST",
+    },
+    "entreprise": {
+        "LIB_ACTI": "LIBELLE_ACTIVITE",
+    },
     "comp_charges": {
         "MNT_CHRG_EXO_EXO": "MNT_CHRG_EXO_PRE",
     },
-    "note_13": {
-        # Nom de l'actionnaire : sert a ecarter les lignes TOTAL et APPORTEURS.
-        "ACTIONNAIRE": "RAISON_SOCIALE",
+    "ligne_cat_prof": {
+        # REF_LIG y est le rang d'affichage (1 a 8), COD_CAT le code de la categorie (YA a YO).
+        "REF_LIG": "RANG",
+        "COD_CAT": "CODE",
     },
 }
 
 
 FALLBACK_COLUMNS = {
     "passif": {
-        "GREF_REGCOM1": "GREF_REGCOM",
+        "GREF_REGCOM1": "NCC",
     },
 }
 
@@ -246,7 +273,11 @@ def prepare_dataframe(df: pd.DataFrame, table: str) -> pd.DataFrame:
     df = normalize_columns(df)
     expected = TABLE_COLUMNS[table]
 
-    for source, target in COLUMN_ALIASES.get(table, {}).items():
+    if table == "note_13" and "ACTIONNAIRE" not in df.columns and "NOM_ENT" in df.columns:
+        # Ancien format de la note 13 : RAISON_SOCIALE y designait l'actionnaire, NOM_ENT l'entreprise.
+        df = df.rename(columns={"RAISON_SOCIALE": "ACTIONNAIRE"})
+
+    for source, target in [*COLUMN_ALIASES.get(table, {}).items(), *ANCIENS_NOMS.items()]:
         if target not in df.columns and source in df.columns:
             df[target] = df[source]
 

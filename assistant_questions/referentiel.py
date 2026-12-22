@@ -230,18 +230,6 @@ CATEGORIES_EFFECTIF = {
 }
 
 # --- Codes de la fiche d'identification (NOTE 36 de la liasse) ---------------
-FORMES_JURIDIQUES = {  # seul le dernier chiffre du code compte : 13 designe la meme forme que 03
-    "0": "Société anonyme (SA) à participation publique",
-    "1": "Société anonyme (SA)",
-    "2": "Société par actions simplifiée (SAS)",
-    "3": "Société à responsabilité limitée (SARL)",
-    "4": "Société en commandite simple (SCS)",
-    "5": "Société en nom collectif (SNC)",
-    "6": "Société en participation (SP)",
-    "7": "Groupement d'intérêt économique (GIE)",
-    "8": "Association",
-    "9": "Autre forme juridique",
-}
 REGIMES_FISCAUX = {"1": "Réel normal", "2": "Réel simplifié", "3": "Synthétique", "4": "Forfait"}
 # Le libelle source varie selon les exports (« ENTREPRISE SOUS CONTROLE ... »,
 # « ENTITE SOUS CONTROLE ... », avec ou sans accents) : on le reconnait par mot-cle.

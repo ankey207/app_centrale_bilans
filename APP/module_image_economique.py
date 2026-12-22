@@ -19,19 +19,15 @@ from openpyxl.utils.exceptions import InvalidFileException
 
 import module_centrale_bilan_web as centrale
 from population_entreprises import CODE_ACTIVITE_NON_RENSEIGNEE, preparer_population
-from declarations_comptables import resultats_declares_sql
+from declarations_comptables import CATEGORIE_JURIDIQUE_AUTRES, CATEGORIES_JURIDIQUES, categorie_juridique_sql, resultats_declares_sql
 
 
 APP_DIR = Path(__file__).resolve().parent
 DEFAULT_CIAP_PATH = APP_DIR / "CIAP_demantele.xlsx"
 
-LEGAL_ORDER = [
-    "Etablissement public",
-    "Société Anonyme",
-    "SARL",
-    "Entreprise individuelle",
-    "Autres",
-]
+# Lignes du tableau 1 de la maquette, dans l'ordre : Etablissement public, Société Anonyme, SARL,
+# Entreprise individuelle, Autres (regroupement des codes : declarations_comptables.CATEGORIES_JURIDIQUES).
+LEGAL_ORDER = [*dict.fromkeys(CATEGORIES_JURIDIQUES.values()), CATEGORIE_JURIDIQUE_AUTRES]
 SIZE_LABELS = ["Grandes Entreprises", "Petites Entreprises", "P.M.E."]
 SIZE_CODE_TO_LABEL = {"GE": "Grandes Entreprises", "PE": "Petites Entreprises", "PME": "P.M.E."}
 TOP_CITY_COUNT = 13
@@ -266,55 +262,46 @@ def load_enterprises_from_duckdb(database_path: str, niveau: str) -> pd.DataFram
 
     value = numeric_expr("r.MNT_NET_EXO")
     eff_value = numeric_expr("ext.TOT_EFECT_EXT")
-    # Seul le dernier chiffre du code de forme juridique (NOTE 36) compte :
-    # 13 designe la meme forme que 03 (SARL).
-    forme_chiffre = "CAST(TRY_CAST(e.COD_FRM_JUR AS DOUBLE) AS BIGINT) % 10"
     query = f"""
         WITH rn_source AS ({resultats_declares_sql()}), resultat_vars AS (
             SELECT
-                r.GREF_REGCOM,
-                SUM(CASE WHEN r.REF_LIG = 'XB' THEN {value} ELSE 0 END) AS XB,
-                SUM(CASE WHEN r.REF_LIG = 'KA' THEN {value} ELSE 0 END) AS KA,
-                SUM(CASE WHEN r.REF_LIG = 'KB' THEN {value} ELSE 0 END) AS KB,
-                SUM(CASE WHEN r.REF_LIG = 'XC' THEN {value} ELSE 0 END) AS XC,
-                SUM(CASE WHEN r.REF_LIG = 'VA' THEN {value} ELSE 0 END) AS VA,
-                SUM(CASE WHEN r.REF_LIG = 'KX' THEN {value} ELSE 0 END) AS KX,
-                SUM(CASE WHEN r.REF_LIG = 'JA' THEN {value} ELSE 0 END) AS JA,
-                SUM(CASE WHEN r.REF_LIG = 'JB' THEN {value} ELSE 0 END) AS JB,
-                SUM(CASE WHEN r.REF_LIG = 'JC' THEN {value} ELSE 0 END) AS JC,
-                SUM(CASE WHEN r.REF_LIG = 'JD' THEN {value} ELSE 0 END) AS JD,
-                SUM(CASE WHEN r.REF_LIG = 'JE' THEN {value} ELSE 0 END) AS JE,
-                SUM(CASE WHEN r.REF_LIG = 'JF' THEN {value} ELSE 0 END) AS JF,
-                SUM(CASE WHEN r.REF_LIG = 'JG' THEN {value} ELSE 0 END) AS JG,
-                SUM(CASE WHEN r.REF_LIG = 'XI' THEN {value} ELSE 0 END) AS XI,
-                SUM(CASE WHEN r.REF_LIG = 'VB' THEN {value} ELSE 0 END) AS VB,
-                SUM(CASE WHEN r.REF_LIG = 'VC' THEN {value} ELSE 0 END) AS VC
+                r.NCC,
+                SUM(CASE WHEN r.CODE = 'XB' THEN {value} ELSE 0 END) AS XB,
+                SUM(CASE WHEN r.CODE = 'KA' THEN {value} ELSE 0 END) AS KA,
+                SUM(CASE WHEN r.CODE = 'KB' THEN {value} ELSE 0 END) AS KB,
+                SUM(CASE WHEN r.CODE = 'XC' THEN {value} ELSE 0 END) AS XC,
+                SUM(CASE WHEN r.CODE = 'VA' THEN {value} ELSE 0 END) AS VA,
+                SUM(CASE WHEN r.CODE = 'KX' THEN {value} ELSE 0 END) AS KX,
+                SUM(CASE WHEN r.CODE = 'JA' THEN {value} ELSE 0 END) AS JA,
+                SUM(CASE WHEN r.CODE = 'JB' THEN {value} ELSE 0 END) AS JB,
+                SUM(CASE WHEN r.CODE = 'JC' THEN {value} ELSE 0 END) AS JC,
+                SUM(CASE WHEN r.CODE = 'JD' THEN {value} ELSE 0 END) AS JD,
+                SUM(CASE WHEN r.CODE = 'JE' THEN {value} ELSE 0 END) AS JE,
+                SUM(CASE WHEN r.CODE = 'JF' THEN {value} ELSE 0 END) AS JF,
+                SUM(CASE WHEN r.CODE = 'JG' THEN {value} ELSE 0 END) AS JG,
+                SUM(CASE WHEN r.CODE = 'XI' THEN {value} ELSE 0 END) AS XI,
+                SUM(CASE WHEN r.CODE = 'VB' THEN {value} ELSE 0 END) AS VB,
+                SUM(CASE WHEN r.CODE = 'VC' THEN {value} ELSE 0 END) AS VC
             FROM resultat r
-            GROUP BY r.GREF_REGCOM
+            GROUP BY r.NCC
         ),
         effectifs AS (
             -- YO = effectif total general (personnel interne + externe). Les autres
             -- categories (YA..YN) se recouvrent : les additionner compterait les
             -- memes salaries plusieurs fois.
-            SELECT ext.GREF_REGCOM, SUM({eff_value}) AS Effectif
+            SELECT ext.NCC, SUM({eff_value}) AS Effectif
             FROM effectif_externe_facture ext
-            WHERE ext.COD_CAT = 'YO'
-            GROUP BY ext.GREF_REGCOM
+            WHERE ext.CODE = 'YO'
+            GROUP BY ext.NCC
         )
         SELECT
             CAST({unit_expr} AS VARCHAR) AS Division,
             CAST(e.COD_SECT_ACTI AS VARCHAR) AS COD_SECT_ACTI,
-            COALESCE(NULLIF(TRIM(CAST(e.NOM_ENT AS VARCHAR)), ''), CAST(e.GREF_REGCOM AS VARCHAR)) AS NOM_ENT,
-            COALESCE(NULLIF(TRIM(CAST(e.SIGLE_ENT AS VARCHAR)), ''), COALESCE(NULLIF(TRIM(CAST(e.NOM_ENT AS VARCHAR)), ''), CAST(e.GREF_REGCOM AS VARCHAR))) AS SIGLE_ENT,
+            COALESCE(NULLIF(TRIM(CAST(e.RAISON_SOCIALE AS VARCHAR)), ''), CAST(e.NCC AS VARCHAR)) AS RAISON_SOCIALE,
+            COALESCE(NULLIF(TRIM(CAST(e.SIGLE_ENT AS VARCHAR)), ''), COALESCE(NULLIF(TRIM(CAST(e.RAISON_SOCIALE AS VARCHAR)), ''), CAST(e.NCC AS VARCHAR))) AS SIGLE_ENT,
             CAST(e.VILLE_ENT AS VARCHAR) AS Ville,
-            -- Regroupement fixe impose par les lignes du tableau 1 de la maquette (LEGAL_ORDER).
-            CASE
-                WHEN {forme_chiffre} = 0 THEN 'Etablissement public'
-                WHEN {forme_chiffre} IN (1, 2) THEN 'Société Anonyme'
-                WHEN {forme_chiffre} = 3 THEN 'SARL'
-                WHEN {forme_chiffre} = 9 THEN 'Entreprise individuelle'
-                ELSE 'Autres'
-            END AS Forme_Juridique,
+            -- Lignes fixes du tableau 1 de la maquette (LEGAL_ORDER), selon le dictionnaire des formes juridiques.
+            {categorie_juridique_sql("e.COD_FRM_JUR")} AS Forme_Juridique,
             COALESCE(rv.XB, 0) + COALESCE(rv.KA, 0) + COALESCE(rv.KB, 0) AS Chiffre_Affaire,
             COALESCE(rv.XC, 0) + COALESCE(rv.VA, 0) + COALESCE(rv.KX, 0)
                 - (COALESCE(rv.JA, 0) + COALESCE(rv.JB, 0) + COALESCE(rv.JD, 0) + COALESCE(rv.JE, 0) + COALESCE(rv.JF, 0)) AS Valeur_Ajoutee,
@@ -322,9 +309,9 @@ def load_enterprises_from_duckdb(database_path: str, niveau: str) -> pd.DataFram
             COALESCE(ef.Effectif, 0) AS Effectif
         FROM entreprise e
         {joins}
-        LEFT JOIN resultat_vars rv ON e.GREF_REGCOM = rv.GREF_REGCOM
-        LEFT JOIN rn_source rn ON e.GREF_REGCOM = rn.identifiant
-        LEFT JOIN effectifs ef ON e.GREF_REGCOM = ef.GREF_REGCOM
+        LEFT JOIN resultat_vars rv ON e.NCC = rv.NCC
+        LEFT JOIN rn_source rn ON e.NCC = rn.identifiant
+        LEFT JOIN effectifs ef ON e.NCC = ef.NCC
         WHERE {unit_expr} IS NOT NULL
           AND e.COD_SECT_ACTI <> '{CODE_ACTIVITE_NON_RENSEIGNEE}'
     """
@@ -650,7 +637,7 @@ def populate_analyse_sheet(ws, label, legal_table, geo_table, size_table, source
 
 def populate_classement_va(ws, entd, label, exercice):
     entd_va = entd.sort_values(by="Valeur_Ajoutee", ascending=False, kind="stable")
-    va_rows = [[row.NOM_ENT, row.SIGLE_ENT, row.COD_SECT_ACTI, row.Ville, row.Valeur_Ajoutee] for row in entd_va.itertuples(index=False)]
+    va_rows = [[row.RAISON_SOCIALE, row.SIGLE_ENT, row.COD_SECT_ACTI, row.Ville, row.Valeur_Ajoutee] for row in entd_va.itertuples(index=False)]
     clear_range(ws, 6, max(ws.max_row, 5 + len(va_rows)), "A", "E")
     write_rows_to_columns(ws, 6, ["A", "B", "C", "D", "E"], va_rows)
     ws.print_area = f"A1:E{5 + len(va_rows)}"
@@ -671,7 +658,7 @@ def part_marche_top(series, limit):
 
 def populate_classement_ca(ws, entd):
     entd_ca = entd.sort_values(by="Chiffre_Affaire", ascending=False, kind="stable")
-    ca_rows = [[index, row.NOM_ENT, row.SIGLE_ENT, row.COD_SECT_ACTI, row.Ville, row.Chiffre_Affaire] for index, row in enumerate(entd_ca.itertuples(index=False), start=1)]
+    ca_rows = [[index, row.RAISON_SOCIALE, row.SIGLE_ENT, row.COD_SECT_ACTI, row.Ville, row.Chiffre_Affaire] for index, row in enumerate(entd_ca.itertuples(index=False), start=1)]
     clear_range(ws, 14, max(ws.max_row, 13 + len(ca_rows)), "A", "F")
     write_rows_to_columns(ws, 14, ["A", "B", "C", "D", "E", "F"], ca_rows)
     ws.print_area = f"A1:F{13 + len(ca_rows)}"
@@ -705,10 +692,10 @@ def infer_exercice(database_path: str) -> str:
     with duckdb.connect(database_path, read_only=True) as conn:
         row = conn.execute(
             """
-            SELECT AN_EXO
+            SELECT EXERCICE
             FROM resultat
-            WHERE AN_EXO IS NOT NULL
-            GROUP BY AN_EXO
+            WHERE EXERCICE IS NOT NULL
+            GROUP BY EXERCICE
             ORDER BY COUNT(*) DESC
             LIMIT 1
             """

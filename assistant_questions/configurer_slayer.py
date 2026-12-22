@@ -30,7 +30,9 @@ import config
 import referentiel as ref
 
 sys.path.insert(0, str(config.PROJET))
-from APP.declarations_comptables import resultat_net_sql, bilan_declare_sql
+from APP.declarations_comptables import (resultat_net_sql, bilan_declare_sql, proximite_pays_sql, CODE_FORME_AUTRE,
+                                         categorie_juridique_sql, code_forme_juridique_sql,
+                                         formes_juridiques_hors_dictionnaire)
 
 DS = config.DATASOURCE
 
@@ -67,19 +69,19 @@ def libelles_ciap(feuille: str) -> list[tuple]:
 
 
 # --------------------------------------------------------------------------- exercices
-# La BDF peut contenir plusieurs exercices comptables : chaque table de données porte AN_EXO,
+# La BDF peut contenir plusieurs exercices comptables : chaque table de données porte EXERCICE,
 # et chaque modèle est à la maille entreprise x exercice.
 def annee_valide(expression: str) -> str:
     """Exercice = année plausible ; une valeur aberrante (ex. 748365386 saisi à la place de l'année) donne NULL."""
     return f"CASE WHEN try_cast({expression} AS integer) BETWEEN 1960 AND 2100 THEN try_cast({expression} AS integer) END"
 
 
-EX = "try_cast(AN_EXO AS integer)"  # base apurée : une année invalide arrête la construction (controler_base)
+EX = "try_cast(EXERCICE AS integer)"  # base apurée : une année invalide arrête la construction (controler_base)
 EXERCICE_EXEMPLE = int(config.EXERCICE)  # exercice des requêtes types ; construire() prend le dernier de la base
 
 
 # Forme de la table entreprise, détectée par construire() pour enregistrer le SQL le plus simple qui convient :
-# « millesimee » (AN_EXO renseigné partout), « unique » (un seul exercice dans la base) ou « generique ».
+# « millesimee » (EXERCICE renseigné partout), « unique » (un seul exercice dans la base) ou « generique ».
 STRUCTURE_ENTREPRISE = {"forme": "generique", "exercice": None}
 
 
@@ -87,8 +89,8 @@ def detecter_structure(chemin=None) -> dict:
     import duckdb
     with duckdb.connect(str(chemin or config.BASE_SOURCE), read_only=True) as con:
         colonnes = {ligne[0].upper() for ligne in con.execute("DESCRIBE entreprise").fetchall()}
-        if "AN_EXO" in colonnes:
-            sans_annee = con.execute(f"SELECT count(*) FILTER (WHERE ({annee_valide('AN_EXO')}) IS NULL) FROM entreprise").fetchone()[0]
+        if "EXERCICE" in colonnes:
+            sans_annee = con.execute(f"SELECT count(*) FILTER (WHERE ({annee_valide('EXERCICE')}) IS NULL) FROM entreprise").fetchone()[0]
             if sans_annee == 0:
                 return {"forme": "millesimee", "exercice": None}
     exercices = exercices_de_la_base(chemin)
@@ -97,54 +99,61 @@ def detecter_structure(chemin=None) -> dict:
     return {"forme": "generique", "exercice": None}
 
 
+COLONNES_FICHE = "COLUMNS(c -> upper(c) <> 'EXERCICE')"  # colonnes de la table entreprise, sauf EXERCICE
+
+
 def entreprise_exercice_sql() -> str:
     """Une ligne par entreprise et par exercice, avec toutes les colonnes de la table entreprise.
 
     Les formes « millesimee » et « unique » donnent exactement le résultat de la forme générique, sans parcourir
     les états financiers (test_calculs.PlusieursExercices.test_formes_simplifiees_equivalentes).
 
-    Fiche millésimée (colonne AN_EXO présente et renseignée) : son exercice. Sinon, la fiche vaut pour
+    Fiche millésimée (colonne EXERCICE présente et renseignée) : son exercice. Sinon, la fiche vaut pour
     chaque exercice où l'entreprise a déposé un bilan ou un compte de résultat ; une entreprise sans
-    dépôt est rattachée au dernier exercice de la base. to_json lit AN_EXO sans erreur si la colonne
+    dépôt est rattachée au dernier exercice de la base. to_json lit EXERCICE sans erreur si la colonne
     n'existe pas (base d'un seul exercice).
+
+    La colonne EXERCICE de la fiche est remplacée par l'exercice entier : DuckDB ne distingue pas la casse,
+    un second « exercice » serait renommé exercice_1 et les jointures liraient le texte de la fiche.
     """
     forme = STRUCTURE_ENTREPRISE["forme"]
     if forme == "millesimee":
-        return f"SELECT e.*, try_cast(e.AN_EXO AS integer) AS exercice, e.rowid AS rang_ligne FROM entreprise e"
+        return f"SELECT {COLONNES_FICHE}, try_cast(e.EXERCICE AS integer) AS exercice, e.rowid AS rang_ligne FROM entreprise e"
     if forme == "unique":
-        return f"SELECT e.*, {int(STRUCTURE_ENTREPRISE['exercice'])} AS exercice, e.rowid AS rang_ligne FROM entreprise e"
+        return f"SELECT {COLONNES_FICHE}, {int(STRUCTURE_ENTREPRISE['exercice'])} AS exercice, e.rowid AS rang_ligne FROM entreprise e"
     return f"""
         WITH depots AS (
-            SELECT DISTINCT GREF_REGCOM, {EX} AS exercice FROM resultat
-            UNION SELECT DISTINCT GREF_REGCOM, {EX} FROM actif
-            UNION SELECT DISTINCT GREF_REGCOM, {EX} FROM passif
+            SELECT DISTINCT NCC, {EX} AS exercice FROM resultat
+            UNION SELECT DISTINCT NCC, {EX} FROM actif
+            UNION SELECT DISTINCT NCC, {EX} FROM passif
         ), dernier AS (
             SELECT coalesce(max(exercice), {EXERCICE_EXEMPLE}) AS exercice FROM depots
         ), fiches AS (
-            SELECT e.*, try_cast(to_json(e) ->> 'AN_EXO' AS integer) AS exercice_fiche, e.rowid AS rang_ligne FROM entreprise e
+            SELECT {COLONNES_FICHE}, try_cast(to_json(e) ->> 'EXERCICE' AS integer) AS exercice_fiche, e.rowid AS rang_ligne
+            FROM entreprise e
         )
         SELECT f.*, f.exercice_fiche AS exercice FROM fiches f WHERE f.exercice_fiche IS NOT NULL
         UNION ALL BY NAME
         SELECT f.*, coalesce(d.exercice, (SELECT exercice FROM dernier)) AS exercice
-        FROM fiches f LEFT JOIN depots d ON d.GREF_REGCOM = f.GREF_REGCOM AND d.exercice IS NOT NULL
+        FROM fiches f LEFT JOIN depots d ON d.NCC = f.NCC AND d.exercice IS NOT NULL
         WHERE f.exercice_fiche IS NULL
     """
 
 
 # Lignes des quatre etats, dedoublonnees comme dans l'application (SELECT DISTINCT), par exercice.
 LIGNES_ETATS = f"""
-    SELECT GREF_REGCOM, {EX} AS exercice, REF_LIG, {num('MNT_NET_EXO')} AS net, {num('MNT_BRUT_EXO')} AS brut,
+    SELECT NCC, {EX} AS exercice, CODE, {num('MNT_NET_EXO')} AS net, {num('MNT_BRUT_EXO')} AS brut,
            {num('MNT_AMORT_DEPR_EXO')} AS amort, {num('MNT_NET_EXO_PRE')} AS prec
-    FROM (SELECT DISTINCT REF_LIG, GREF_REGCOM, AN_EXO, MNT_BRUT_EXO, MNT_AMORT_DEPR_EXO, MNT_NET_EXO, MNT_NET_EXO_PRE, CODE_NOTE, COD_SYST FROM actif)
+    FROM (SELECT DISTINCT CODE, NCC, EXERCICE, MNT_BRUT_EXO, MNT_AMORT_DEPR_EXO, MNT_NET_EXO, MNT_NET_EXO_PRE, CODE_NOTE, COD_SYST FROM actif)
     UNION ALL
-    SELECT GREF_REGCOM, {EX}, REF_LIG, {num('MNT_NET_EXO')}, NULL, NULL, {num('MNT_NET_EXO_PRE')}
-    FROM (SELECT DISTINCT REF_LIG, GREF_REGCOM, AN_EXO, MNT_NET_EXO, MNT_NET_EXO_PRE, CODE_NOTE, COD_SYST FROM passif)
+    SELECT NCC, {EX}, CODE, {num('MNT_NET_EXO')}, NULL, NULL, {num('MNT_NET_EXO_PRE')}
+    FROM (SELECT DISTINCT CODE, NCC, EXERCICE, MNT_NET_EXO, MNT_NET_EXO_PRE, CODE_NOTE, COD_SYST FROM passif)
     UNION ALL
-    SELECT GREF_REGCOM, {EX}, REF_LIG, {num('MNT_NET_EXO')}, NULL, NULL, {num('MNT_NET_EXO_PRE')}
-    FROM (SELECT DISTINCT REF_LIG, GREF_REGCOM, AN_EXO, MNT_NET_EXO, MNT_NET_EXO_PRE, CODE_NOTE, COD_SYST FROM resultat)
+    SELECT NCC, {EX}, CODE, {num('MNT_NET_EXO')}, NULL, NULL, {num('MNT_NET_EXO_PRE')}
+    FROM (SELECT DISTINCT CODE, NCC, EXERCICE, MNT_NET_EXO, MNT_NET_EXO_PRE, CODE_NOTE, COD_SYST FROM resultat)
     UNION ALL
-    SELECT GREF_REGCOM, {EX}, REF_LIG, {num('MNT_EXO')}, NULL, NULL, {num('MNT_EXO_PRE')}
-    FROM (SELECT DISTINCT REF_LIG, GREF_REGCOM, AN_EXO, MNT_EXO, MNT_EXO_PRE, CODE_NOTE, COD_SYST FROM tft)
+    SELECT NCC, {EX}, CODE, {num('MNT_EXO')}, NULL, NULL, {num('MNT_EXO_PRE')}
+    FROM (SELECT DISTINCT CODE, NCC, EXERCICE, MNT_EXO, MNT_EXO_PRE, CODE_NOTE, COD_SYST FROM tft)
 """
 
 def resultat_net_exercice_sql(entreprises: str = "ent") -> str:
@@ -153,16 +162,16 @@ def resultat_net_exercice_sql(entreprises: str = "ent") -> str:
     `entreprises` nomme le CTE entreprise x exercice déjà défini dans la requête."""
     return f"""
         WITH lignes AS (
-            SELECT GREF_REGCOM, {EX} AS exercice, REF_LIG, {num('MNT_NET_EXO')} AS montant
-            FROM (SELECT DISTINCT GREF_REGCOM, AN_EXO, REF_LIG, MNT_NET_EXO, MNT_NET_EXO_PRE, CODE_NOTE, COD_SYST FROM resultat)
-            WHERE REF_LIG IN ('XI', 'KZC')
+            SELECT NCC, {EX} AS exercice, CODE, {num('MNT_NET_EXO')} AS montant
+            FROM (SELECT DISTINCT NCC, EXERCICE, CODE, MNT_NET_EXO, MNT_NET_EXO_PRE, CODE_NOTE, COD_SYST FROM resultat)
+            WHERE CODE IN ('XI', 'KZC')
         ), w AS (
-            SELECT GREF_REGCOM, exercice, sum(montant) FILTER (WHERE REF_LIG = 'XI') AS "XI",
-                   sum(montant) FILTER (WHERE REF_LIG = 'KZC') AS "KZC"
+            SELECT NCC, exercice, sum(montant) FILTER (WHERE CODE = 'XI') AS "XI",
+                   sum(montant) FILTER (WHERE CODE = 'KZC') AS "KZC"
             FROM lignes GROUP BY 1, 2
         )
-        SELECT w.GREF_REGCOM AS identifiant, w.exercice, {resultat_net_sql()} AS resultat_net
-        FROM w JOIN {entreprises} e ON e.GREF_REGCOM = w.GREF_REGCOM AND e.exercice = w.exercice
+        SELECT w.NCC AS identifiant, w.exercice, {resultat_net_sql()} AS resultat_net
+        FROM w JOIN {entreprises} e ON e.NCC = w.NCC AND e.exercice = w.exercice
     """
 
 REF_POSTES = valeurs(
@@ -177,13 +186,14 @@ def modele_entreprises() -> SlayerModel:
     controle = ("CASE " + " ".join(
         f"WHEN strip_accents(upper(e.CTROL_ENT)) LIKE {texte('%' + mot + '%')} THEN {texte(libelle)}"
         for mot, libelle in ref.TYPES_CONTROLE.items()) + " ELSE 'Non renseigné' END")
-    # Seul le dernier chiffre du code compte (13 = 03) ; le passage par un nombre
-    # traite aussi les codes sans zero ('3') ou lus comme decimaux ('3.0').
-    chiffre_forme = "CAST(CAST(try_cast(trim(e.COD_FRM_JUR) AS double) AS bigint) % 10 AS varchar)"
-    forme = cas(chiffre_forme, ref.FORMES_JURIDIQUES)
-    # Regroupement fixe du tableau 1 des images économiques (LEGAL_ORDER de module_image_economique).
-    categorie = cas(chiffre_forme, {"0": "Etablissement public", "1": "Société Anonyme", "2": "Société Anonyme",
-                                    "3": "SARL", "9": "Entreprise individuelle"}, sinon="'Autres'")
+    # Forme juridique : libellé du dictionnaire (table forme_juridique). Un code renseigné mais absent du
+    # dictionnaire prend le libellé « Autre forme juridique » (code 9) en attendant la correction de la base.
+    code_forme = code_forme_juridique_sql("e.COD_FRM_JUR")
+    forme_declaree = "nullif(trim(CAST(e.COD_FRM_JUR AS VARCHAR)), '')"
+    forme = (f"CASE WHEN {forme_declaree} IS NOT NULL THEN coalesce(fj.libelle, "
+             f"(SELECT libelle FROM formes WHERE code = {CODE_FORME_AUTRE})) END")
+    # Regroupement fixe du tableau 1 des images économiques (même règle que module_image_economique).
+    categorie = categorie_juridique_sql("e.COD_FRM_JUR")
     regime = cas("trim(e.COD_REGIM_FISC)", ref.REGIMES_FISCAUX)
     sql = f"""
     WITH ent AS ({entreprise_exercice_sql()}
@@ -207,17 +217,18 @@ def modele_entreprises() -> SlayerModel:
         FROM sous_division_activite GROUP BY 1
     ), divisions AS (SELECT * FROM {divisions}
     ), libelles_pays AS (SELECT COD_PAYS AS code, min(LIB_PAYS) AS libelle FROM pays GROUP BY 1
+    ), formes AS (SELECT try_cast(CODE AS integer) AS code, min(trim(LIBELLE)) AS libelle FROM forme_juridique GROUP BY 1
     )
     SELECT
-        e.GREF_REGCOM AS identifiant,
+        e.NCC AS identifiant,
         e.exercice,
-        trim(e.NOM_ENT) AS raison_sociale,
+        trim(e.RAISON_SOCIALE) AS raison_sociale,
         nullif(trim(e.SIGLE_ENT), '') AS sigle,
         CASE WHEN trim(e.VILLE_ENT) <> '' THEN e.VILLE_ENT END AS ville,
         CASE WHEN replace(upper(trim(e.SYS_PRAT)), '.', '') = 'SMT' THEN 'SMT'
              ELSE upper(trim(e.SYS_PRAT)) END AS systeme_comptable,
         {controle} AS type_controle,
-        '0' || {chiffre_forme} AS forme_juridique_code,
+        coalesce(lpad(CAST({code_forme} AS varchar), 2, '0'), {forme_declaree}) AS forme_juridique_code,
         {forme} AS forme_juridique,
         {categorie} AS categorie_juridique,
         {regime} AS regime_fiscal,
@@ -234,7 +245,7 @@ def modele_entreprises() -> SlayerModel:
         g.libelle AS groupe,
         g.division_code AS division_code,
         d.libelle AS division,
-        nullif(trim(e.LIB_ACTI), '') AS activite_declaree
+        nullif(trim(e.LIBELLE_ACTIVITE), '') AS activite_declaree
     FROM ent e
     LEFT JOIN classes cl ON trim(e.COD_CLS_ACTI) = cl.code
     LEFT JOIN secteurs s_direct ON trim(e.COD_SECT_ACTI) = s_direct.code
@@ -242,6 +253,7 @@ def modele_entreprises() -> SlayerModel:
     LEFT JOIN groupes g ON g.code = sa.groupe_code
     LEFT JOIN divisions d ON d.code = g.division_code
     LEFT JOIN libelles_pays p ON p.code = e.COD_PAYS
+    LEFT JOIN formes fj ON fj.code = {code_forme}
     """
     s, n = "string", "number"
     return SlayerModel(
@@ -253,16 +265,16 @@ def modele_entreprises() -> SlayerModel:
             "ventiler toute mesure des autres modèles."
         ),
         columns=[
-            Column(name="identifiant", type=s, primary_key=True, description="Identifiant unique de l'entreprise (numéro du registre / compte contribuable, colonne GREF_REGCOM)."),
+            Column(name="identifiant", type=s, primary_key=True, description="Identifiant unique de l'entreprise (numéro du registre / compte contribuable, colonne NCC)."),
             Column(name="exercice", type=n, primary_key=True, description="Exercice comptable (année, ex. 2024). La base peut en contenir plusieurs : filtrer sur un exercice ou le mettre en dimension."),
             Column(name="raison_sociale", type=s, description="Dénomination sociale de l'entreprise."),
             Column(name="sigle", type=s, description="Sigle usuel (souvent vide)."),
             Column(name="ville", type=s, description="Ville du siège telle que déclarée, sans correction ni regroupement (« ABJ » et « ABIDJAN » restent distincts). NULL si non renseignée."),
             Column(name="systeme_comptable", type=s, description="NORMAL = système normal SYSCOHADA (bilan, compte de résultat et TFT complets) ; SMT = système minimal de trésorerie des petites entreprises (états simplifiés, pas de TFT)."),
             Column(name="type_controle", type=s, description="Type de contrôle du capital : Privé national, Privé étranger, Public, ou Non renseigné."),
-            Column(name="forme_juridique_code", type=s, description="Code de forme juridique (NOTE 36 de la liasse), de 00 à 09. Seul le dernier chiffre du code déclaré compte : un code 13 est publié 03."),
-            Column(name="forme_juridique", type=s, description="Forme juridique en clair (SA, SAS, SARL, SNC, GIE, Association, Autre forme juridique...)."),
-            Column(name="categorie_juridique", type=s, description="Regroupement juridique des images économiques (tableau 1 de la feuille Analyse) : Etablissement public (code 00), Société Anonyme (01 et 02), SARL (03), Entreprise individuelle (09), Autres (tous les autres codes et code absent)."),
+            Column(name="forme_juridique_code", type=s, description="Code de forme juridique déclaré (NOTE 36 de la liasse), sur deux chiffres. Le dictionnaire va de 00 à 12 ; un code absent du dictionnaire est conservé tel que déclaré."),
+            Column(name="forme_juridique", type=s, description="Forme juridique en clair, selon le dictionnaire des formes juridiques (SA, SAS, SARL, SNC, GIE, Association, Entreprise individuelle, Société coopérative, Société civile, Autre forme juridique...). Un code absent du dictionnaire est classé Autre forme juridique."),
+            Column(name="categorie_juridique", type=s, description="Regroupement juridique des images économiques (tableau 1 de la feuille Analyse) : Etablissement public (code 00), Société Anonyme (01 et 02), SARL (03), Entreprise individuelle (10), Autres (tous les autres codes, codes hors dictionnaire et code absent)."),
             Column(name="regime_fiscal", type=s, description="Régime d'imposition : Réel normal, Réel simplifié, Synthétique ou Forfait."),
             Column(name="pays_siege_code", type=s, description="Code pays du siège social (2 chiffres, NOTE 36)."),
             Column(name="pays_siege", type=s, description="Pays du siège social en clair."),
@@ -296,11 +308,11 @@ def colonne_exercice() -> Column:
 def modele_postes() -> SlayerModel:
     sql = f"""
     WITH lignes AS ({LIGNES_ETATS}), ref AS (SELECT * FROM {REF_POSTES})
-    SELECT l.GREF_REGCOM AS identifiant, l.exercice, r.etat, r.systeme, l.REF_LIG AS code, r.libelle, try_cast(r.ordre AS integer) AS ordre,
+    SELECT l.NCC AS identifiant, l.exercice, r.etat, r.systeme, l.CODE AS code, r.libelle, try_cast(r.ordre AS integer) AS ordre,
            sum(l.net) AS montant, sum(l.brut) AS montant_brut, sum(l.amort) AS amortissements_depreciations,
            sum(l.prec) AS montant_exercice_precedent
-    FROM lignes l JOIN ref r ON r.code = l.REF_LIG
-    GROUP BY l.GREF_REGCOM, l.exercice, r.etat, r.systeme, l.REF_LIG, r.libelle, r.ordre
+    FROM lignes l JOIN ref r ON r.code = l.CODE
+    GROUP BY l.NCC, l.exercice, r.etat, r.systeme, l.CODE, r.libelle, r.ordre
     """
     s, n = "string", "number"
     return SlayerModel(
@@ -316,7 +328,7 @@ def modele_postes() -> SlayerModel:
             colonne_exercice(),
             Column(name="etat", type=s, description="État financier : Actif, Passif, Compte de résultat ou TFT."),
             Column(name="systeme", type=s, description="Système auquel appartient le poste : NORMAL ou SMT (les postes G*, H*, J*, K*, VA, VB, VC, KZC sont SMT)."),
-            Column(name="code", type=s, description="Code de ligne de la liasse (REF_LIG), ex. XB, BZ, CP, KA. Attention : VA est la « variation des stocks sur achats » du SMT, PAS la valeur ajoutée (qui est XC)."),
+            Column(name="code", type=s, description="Code de ligne de la liasse (CODE), ex. XB, BZ, CP, KA. Attention : VA est la « variation des stocks sur achats » du SMT, PAS la valeur ajoutée (qui est XC)."),
             Column(name="libelle", type=s, description="Libellé officiel du poste."),
             Column(name="ordre", type=n, description="Ordre d'affichage du poste dans la liasse."),
             Column(name="montant", type=n, description="Montant net de l'exercice en FCFA. Convention de signe : charges du système NORMAL (codes R*) négatives, dépenses du SMT (codes J*) positives, décaissements du TFT négatifs."),
@@ -401,7 +413,7 @@ def modele_indicateurs() -> SlayerModel:
     WITH ent AS NOT MATERIALIZED ({entreprise_exercice_sql()}),  -- CTE matérialisé = colonnes du pivot non élaguées (x10 en durée)
     lignes AS ({LIGNES_ETATS}),
     rn_source AS ({resultat_net_exercice_sql('ent')}),
-    m AS (SELECT GREF_REGCOM AS identifiant, exercice, REF_LIG AS code, sum(net) AS v FROM lignes GROUP BY 1, 2, 3),
+    m AS (SELECT NCC AS identifiant, exercice, CODE AS code, sum(net) AS v FROM lignes GROUP BY 1, 2, 3),
     w AS (
         SELECT identifiant, exercice,
                {pivot},
@@ -411,49 +423,49 @@ def modele_indicateurs() -> SlayerModel:
         FROM m GROUP BY identifiant, exercice
     ),
     eff_int AS (
-        SELECT GREF_REGCOM AS identifiant, {EX} AS exercice,
-               sum({num('TOT_EFECT_INT')}) FILTER (WHERE COD_CAT = 'YE') AS ye,
-               sum({num('TOT_EFECT_INT')}) FILTER (WHERE COD_CAT = 'YF') AS yf,
-               sum({num('TOT_EFECT_INT')}) FILTER (WHERE COD_CAT = 'YG') AS yg,
-               sum({num('TOT_EFECT_INT')}) FILTER (WHERE COD_CAT = 'YA') AS ya,
-               sum({num('TOT_SAL')}) FILTER (WHERE COD_CAT = 'YE') AS masse_salariale
+        SELECT NCC AS identifiant, {EX} AS exercice,
+               sum({num('TOT_EFECT_INT')}) FILTER (WHERE CODE = 'YE') AS ye,
+               sum({num('TOT_EFECT_INT')}) FILTER (WHERE CODE = 'YF') AS yf,
+               sum({num('TOT_EFECT_INT')}) FILTER (WHERE CODE = 'YG') AS yg,
+               sum({num('TOT_EFECT_INT')}) FILTER (WHERE CODE = 'YA') AS ya,
+               sum({num('TOT_SAL')}) FILTER (WHERE CODE = 'YE') AS masse_salariale
         FROM (SELECT DISTINCT * FROM effectif_interne_salaire) GROUP BY 1, 2
     ),
     eff_ext AS (
-        SELECT GREF_REGCOM AS identifiant, {EX} AS exercice,
-               sum({num('TOT_EFECT_EXT')}) FILTER (WHERE COD_CAT = 'YO') AS yo,
-               sum({num('TOT_EFECT_EXT')}) FILTER (WHERE COD_CAT = 'YL') AS yl,
-               sum({num('TOT_EFECT_EXT')}) FILTER (WHERE COD_CAT = 'YH') AS yh,
-               sum(coalesce({num('EFECT_NAT_M_EXT')}, 0) + coalesce({num('EFECT_NAT_F_EXT')}, 0)) FILTER (WHERE COD_CAT = 'YO') AS nationaux,
-               sum(coalesce({num('EFECT_NAT_F_EXT')}, 0) + coalesce({num('EFECT_UEMOA_F_EXT')}, 0) + coalesce({num('EFECT_HORS_UEMOA_F_EXT')}, 0)) FILTER (WHERE COD_CAT = 'YO') AS femmes
+        SELECT NCC AS identifiant, {EX} AS exercice,
+               sum({num('TOT_EFECT_EXT')}) FILTER (WHERE CODE = 'YO') AS yo,
+               sum({num('TOT_EFECT_EXT')}) FILTER (WHERE CODE = 'YL') AS yl,
+               sum({num('TOT_EFECT_EXT')}) FILTER (WHERE CODE = 'YH') AS yh,
+               sum(coalesce({num('EFECT_NAT_M_EXT')}, 0) + coalesce({num('EFECT_NAT_F_EXT')}, 0)) FILTER (WHERE CODE = 'YO') AS nationaux,
+               sum(coalesce({num('EFECT_NAT_F_EXT')}, 0) + coalesce({num('EFECT_UEMOA_F_EXT')}, 0) + coalesce({num('EFECT_HORS_UEMOA_F_EXT')}, 0)) FILTER (WHERE CODE = 'YO') AS femmes
         FROM (SELECT DISTINCT * FROM effectif_externe_facture) GROUP BY 1, 2
     ),
     actionnaires AS (
-        SELECT GREF_REGCOM, {EX} AS exercice, COD_PAYS, try_cast(NBRE_PART AS double) AS nbre_part,
-               coalesce(try_cast(MNT_TOT_PART AS double), 0) AS montant, try_cast(REF_LIG AS double) AS rang_ligne
-        FROM (SELECT DISTINCT REF_LIG, GREF_REGCOM, AN_EXO, RAISON_SOCIALE, COD_PAYS, NBRE_PART, MNT_TOT_PART FROM note_13)
+        SELECT NCC, {EX} AS exercice, COD_PAYS, try_cast(NBRE_PART AS double) AS nbre_part,
+               coalesce(try_cast(MNT_TOT_PART AS double), 0) AS montant, try_cast(CODE AS double) AS rang_ligne
+        FROM (SELECT DISTINCT CODE, NCC, EXERCICE, ACTIONNAIRE, COD_PAYS, NBRE_PART, MNT_TOT_PART FROM note_13)
         WHERE COD_PAYS IN (SELECT COD_PAYS FROM pays)
-          AND upper(trim(coalesce(RAISON_SOCIALE, ''))) NOT IN ('TOTAL', 'APPORTEURS, CAPITAL NON APPELE')
+          AND upper(trim(coalesce(ACTIONNAIRE, ''))) NOT IN ('TOTAL', 'APPORTEURS, CAPITAL NON APPELE')
           AND try_cast(NBRE_PART AS double) IS NOT NULL
     ),
     classes_actionnaires AS (
-        SELECT *, row_number() OVER (PARTITION BY GREF_REGCOM, exercice ORDER BY nbre_part DESC, rang_ligne ASC NULLS LAST, COD_PAYS) AS rang_actionnaire
+        SELECT *, row_number() OVER (PARTITION BY NCC, exercice ORDER BY nbre_part DESC, rang_ligne ASC NULLS LAST, COD_PAYS) AS rang_actionnaire
         FROM actionnaires
     ),
     par_pays AS (
-        SELECT GREF_REGCOM, exercice, COD_PAYS, sum(nbre_part) AS parts, sum(montant) AS montant, min(rang_actionnaire) AS meilleur
+        SELECT NCC, exercice, COD_PAYS, sum(nbre_part) AS parts, sum(montant) AS montant, min(rang_actionnaire) AS meilleur
         FROM classes_actionnaires GROUP BY 1, 2, 3
     ),
     pays_retenu AS (
-        SELECT GREF_REGCOM, exercice, COD_PAYS FROM (
-            SELECT *, row_number() OVER (PARTITION BY GREF_REGCOM, exercice ORDER BY parts DESC,
-                   CASE WHEN COD_PAYS IN ('00', '03') THEN 0 ELSE 1 END, montant DESC, meilleur) AS rn
+        SELECT NCC, exercice, COD_PAYS FROM (
+            SELECT *, row_number() OVER (PARTITION BY NCC, exercice ORDER BY parts DESC,
+                   {proximite_pays_sql()}, montant DESC, meilleur) AS rn
             FROM par_pays) WHERE rn = 1
     ),
     libelles_pays AS (SELECT COD_PAYS AS code, min(LIB_PAYS) AS libelle FROM pays GROUP BY 1),
     zones AS (SELECT * FROM {zones}),
     base AS (
-        SELECT e.GREF_REGCOM AS identifiant, e.exercice,
+        SELECT e.NCC AS identifiant, e.exercice,
                coalesce(w.a_bilan, false) AS a_bilan,
                coalesce(w.a_compte_resultat, false) AS a_compte_resultat,
                coalesce({normal}, false) AND coalesce(w.a_tft, false) AS a_tft,
@@ -537,11 +549,11 @@ def modele_indicateurs() -> SlayerModel:
                zp.zone AS zone_controle,
                zp.continent AS continent_controle
         FROM ent e
-        LEFT JOIN w ON w.identifiant = e.GREF_REGCOM AND w.exercice = e.exercice
-        LEFT JOIN rn_source rn ON rn.identifiant = e.GREF_REGCOM AND rn.exercice = e.exercice
-        LEFT JOIN eff_int i ON i.identifiant = e.GREF_REGCOM AND i.exercice = e.exercice
-        LEFT JOIN eff_ext ext ON ext.identifiant = e.GREF_REGCOM AND ext.exercice = e.exercice
-        LEFT JOIN pays_retenu pr ON pr.GREF_REGCOM = e.GREF_REGCOM AND pr.exercice = e.exercice
+        LEFT JOIN w ON w.identifiant = e.NCC AND w.exercice = e.exercice
+        LEFT JOIN rn_source rn ON rn.identifiant = e.NCC AND rn.exercice = e.exercice
+        LEFT JOIN eff_int i ON i.identifiant = e.NCC AND i.exercice = e.exercice
+        LEFT JOIN eff_ext ext ON ext.identifiant = e.NCC AND ext.exercice = e.exercice
+        LEFT JOIN pays_retenu pr ON pr.NCC = e.NCC AND pr.exercice = e.exercice
         LEFT JOIN libelles_pays lp ON lp.code = pr.COD_PAYS
         LEFT JOIN zones zp ON zp.code = pr.COD_PAYS
     )
@@ -746,7 +758,7 @@ def modele_ratios_centrale() -> SlayerModel:
     Mêmes sources et dédoublonnages que les scripts APP/sql/ratio_*.sql et que la fonction ratio()
     de module_centrale_bilan_web ; tests/test_ratios_assistant.py vérifie la concordance.
     """
-    pivot = ",\n               ".join(f'sum(net) FILTER (WHERE REF_LIG = {texte(c)}) AS "{c}"' for c in CODES_RATIOS)
+    pivot = ",\n               ".join(f'sum(net) FILTER (WHERE CODE = {texte(c)}) AS "{c}"' for c in CODES_RATIOS)
     normal = "upper(trim(e.SYS_PRAT)) = 'NORMAL'"
 
     def v(code):
@@ -761,10 +773,10 @@ def modele_ratios_centrale() -> SlayerModel:
     def effectifs(table, categorie, suffixe, colonnes, filtre_numerique):
         filtre = f"WHERE {num('TOT_EFECT_' + suffixe)} IS NOT NULL" if filtre_numerique else ""
         return f"""
-        SELECT GREF_REGCOM AS identifiant, {EX} AS exercice,
+        SELECT NCC AS identifiant, {EX} AS exercice,
                sum(coalesce({num('TOT_EFECT_' + suffixe)}, 0)) AS effectif,
                sum(coalesce({num('EFECT_NAT_F_' + suffixe)}, 0) + coalesce({num('EFECT_NAT_M_' + suffixe)}, 0)) AS ivoiriens
-        FROM (SELECT DISTINCT GREF_REGCOM, AN_EXO, COD_CAT, {colonnes} FROM {table} WHERE COD_CAT = '{categorie}') {filtre}
+        FROM (SELECT DISTINCT NCC, EXERCICE, CODE, {colonnes} FROM {table} WHERE CODE = '{categorie}') {filtre}
         GROUP BY 1, 2"""
 
     externe = ("EFECT_HORS_UEMOA_F_EXT, EFECT_HORS_UEMOA_M_EXT, EFECT_NAT_F_EXT, EFECT_NAT_M_EXT, "
@@ -808,54 +820,54 @@ def modele_ratios_centrale() -> SlayerModel:
     WITH ent AS NOT MATERIALIZED ({entreprise_exercice_sql()}),  -- CTE matérialisé = colonnes du pivot non élaguées (x10 en durée)
     lignes AS ({LIGNES_ETATS}),
     w AS (
-        SELECT GREF_REGCOM AS identifiant, exercice,
+        SELECT NCC AS identifiant, exercice,
                {pivot},
-               sum(brut) FILTER (WHERE REF_LIG = 'AI') AS ai_brut
+               sum(brut) FILTER (WHERE CODE = 'AI') AS ai_brut
         FROM lignes GROUP BY 1, 2
     ),
     conso AS (
-        SELECT GREF_REGCOM AS identifiant, {EX} AS exercice, sum({num('MNT_CHRG_EXO')}) AS conso_inter
-        FROM (SELECT DISTINCT NO_CPTE, GREF_REGCOM, AN_EXO, MNT_CHRG_EXO, MNT_CHRG_EXO_PRE FROM comp_charges
-              WHERE NO_CPTE IN (SELECT NO_CPTE FROM ligne_comp_charges WHERE try_cast(CONSO_INTER AS double) = 1))
+        SELECT NCC AS identifiant, {EX} AS exercice, sum({num('MNT_CHRG_EXO')}) AS conso_inter
+        FROM (SELECT DISTINCT CODE, NCC, EXERCICE, MNT_CHRG_EXO, MNT_CHRG_EXO_PRE FROM comp_charges
+              WHERE CODE IN (SELECT CODE FROM ligne_comp_charges WHERE try_cast(CONSO_INTER AS double) = 1))
         GROUP BY 1, 2
     ),
     frais AS (
-        SELECT GREF_REGCOM AS identifiant, {EX} AS exercice,
-               sum({num('MNT_CHRG_EXO')}) FILTER (WHERE NO_CPTE = 'RM') AS frais_rm,
-               sum({num('MNT_CHRG_EXO')}) FILTER (WHERE NO_CPTE = 'JE') AS frais_je
-        FROM (SELECT DISTINCT NO_CPTE, GREF_REGCOM, AN_EXO, MNT_CHRG_EXO, MNT_CHRG_EXO_PRE FROM comp_charges WHERE NO_CPTE IN ('RM', 'JE'))
+        SELECT NCC AS identifiant, {EX} AS exercice,
+               sum({num('MNT_CHRG_EXO')}) FILTER (WHERE CODE = 'RM') AS frais_rm,
+               sum({num('MNT_CHRG_EXO')}) FILTER (WHERE CODE = 'JE') AS frais_je
+        FROM (SELECT DISTINCT CODE, NCC, EXERCICE, MNT_CHRG_EXO, MNT_CHRG_EXO_PRE FROM comp_charges WHERE CODE IN ('RM', 'JE'))
         GROUP BY 1, 2
     ),
     amort AS (
-        SELECT GREF_REGCOM AS identifiant, {EX} AS exercice,
-               sum({num('AMORT_TOT')}) FILTER (WHERE REF_LIG = '13') AS amort_13,
-               sum({num('AMORT_TOT')}) FILTER (WHERE REF_LIG = '14') AS amort_14
-        FROM (SELECT DISTINCT GREF_REGCOM, AN_EXO, MNT_AMORT_DEB_EXO, AMORT_TOT, COD_SYST, REF_LIG FROM note_03c_t3 WHERE REF_LIG IN ('13', '14'))
+        SELECT NCC AS identifiant, {EX} AS exercice,
+               sum({num('AMORT_TOT')}) FILTER (WHERE CODE = '13') AS amort_13,
+               sum({num('AMORT_TOT')}) FILTER (WHERE CODE = '14') AS amort_14
+        FROM (SELECT DISTINCT NCC, EXERCICE, MNT_AMORT_DEB_EXO, AMORT_TOT, COD_SYST, CODE FROM note_03c_t3 WHERE CODE IN ('13', '14'))
         GROUP BY 1, 2
     ),
     prov AS (
         -- Dédoublonnage du script de l'application : sur l'entreprise et les trois montants, pas sur la ligne.
-        SELECT GREF_REGCOM AS identifiant, {EX} AS exercice, sum({num('PROV_FIN_EXO')}) AS provisions
-        FROM (SELECT DISTINCT GREF_REGCOM, AN_EXO, PROV_DEB_EXO, PROV_FIN_EXO, AUG_EXPL FROM note_28
-              WHERE try_cast(REF_LIG AS integer) IN (1, 2, 15, 16, 17))
+        SELECT NCC AS identifiant, {EX} AS exercice, sum({num('PROV_FIN_EXO')}) AS provisions
+        FROM (SELECT DISTINCT NCC, EXERCICE, PROV_DEB_EXO, PROV_FIN_EXO, AUG_EXPL FROM note_28
+              WHERE try_cast(CODE AS integer) IN (1, 2, 15, 16, 17))
         GROUP BY 1, 2
     ),
     yo AS ({effectifs('effectif_externe_facture', 'YO', 'EXT', externe, True)}),
     yh AS ({effectifs('effectif_externe_facture', 'YH', 'EXT', externe, True)}),
     ya AS ({effectifs('effectif_interne_salaire', 'YA', 'INT', interne, False)}),
     rn AS ({resultat_net_exercice_sql('ent')})
-    SELECT e.GREF_REGCOM AS identifiant, e.exercice, make_date(e.exercice, 12, 31) AS date_exercice,
+    SELECT e.NCC AS identifiant, e.exercice, make_date(e.exercice, 12, 31) AS date_exercice,
            {(",\n           ").join(f"{formules[nom]} AS {nom}" for nom, _, _ in RATIOS_CENTRALE)}
     FROM ent e
-    LEFT JOIN w ON w.identifiant = e.GREF_REGCOM AND w.exercice = e.exercice
-    LEFT JOIN conso ON conso.identifiant = e.GREF_REGCOM AND conso.exercice = e.exercice
-    LEFT JOIN frais ON frais.identifiant = e.GREF_REGCOM AND frais.exercice = e.exercice
-    LEFT JOIN amort ON amort.identifiant = e.GREF_REGCOM AND amort.exercice = e.exercice
-    LEFT JOIN prov ON prov.identifiant = e.GREF_REGCOM AND prov.exercice = e.exercice
-    LEFT JOIN yo ON yo.identifiant = e.GREF_REGCOM AND yo.exercice = e.exercice
-    LEFT JOIN yh ON yh.identifiant = e.GREF_REGCOM AND yh.exercice = e.exercice
-    LEFT JOIN ya ON ya.identifiant = e.GREF_REGCOM AND ya.exercice = e.exercice
-    LEFT JOIN rn ON rn.identifiant = e.GREF_REGCOM AND rn.exercice = e.exercice
+    LEFT JOIN w ON w.identifiant = e.NCC AND w.exercice = e.exercice
+    LEFT JOIN conso ON conso.identifiant = e.NCC AND conso.exercice = e.exercice
+    LEFT JOIN frais ON frais.identifiant = e.NCC AND frais.exercice = e.exercice
+    LEFT JOIN amort ON amort.identifiant = e.NCC AND amort.exercice = e.exercice
+    LEFT JOIN prov ON prov.identifiant = e.NCC AND prov.exercice = e.exercice
+    LEFT JOIN yo ON yo.identifiant = e.NCC AND yo.exercice = e.exercice
+    LEFT JOIN yh ON yh.identifiant = e.NCC AND yh.exercice = e.exercice
+    LEFT JOIN ya ON ya.identifiant = e.NCC AND ya.exercice = e.exercice
+    LEFT JOIN rn ON rn.identifiant = e.NCC AND rn.exercice = e.exercice
     """
     return SlayerModel(
         name="ratios_centrale", data_source=DS, sql=sql,
@@ -882,7 +894,7 @@ def modele_effectifs() -> SlayerModel:
     categories = valeurs([(c, p, l) for c, (p, l) in ref.CATEGORIES_EFFECTIF.items()], ["code", "personnel", "libelle"], "cat")
     sql = f"""
     WITH interne AS (
-        SELECT GREF_REGCOM, AN_EXO, COD_CAT,
+        SELECT NCC, EXERCICE, CODE,
                sum({num('EFECT_NAT_M_INT')}) AS nh, sum({num('EFECT_NAT_F_INT')}) AS nf,
                sum({num('EFECT_UEMOA_M_INT')}) AS uh, sum({num('EFECT_UEMOA_F_INT')}) AS uf,
                sum({num('EFECT_HORS_UEMOA_M_INT')}) AS hh, sum({num('EFECT_HORS_UEMOA_F_INT')}) AS hf,
@@ -893,24 +905,24 @@ def modele_effectifs() -> SlayerModel:
                sum(coalesce({num('SAL_HORS_UEMOA_M')}, 0) + coalesce({num('SAL_HORS_UEMOA_F')}, 0)) AS salaires_hors_uemoa,
                NULL::double AS fact_h, NULL::double AS fact_f
         FROM (SELECT DISTINCT * FROM effectif_interne_salaire)
-        WHERE COD_CAT IN ('YA', 'YB', 'YC', 'YD', 'YE', 'YF', 'YG') GROUP BY 1, 2, 3
+        WHERE CODE IN ('YA', 'YB', 'YC', 'YD', 'YE', 'YF', 'YG') GROUP BY 1, 2, 3
     ), exterieur AS (
-        SELECT GREF_REGCOM, AN_EXO, COD_CAT,
+        SELECT NCC, EXERCICE, CODE,
                sum({num('EFECT_NAT_M_EXT')}), sum({num('EFECT_NAT_F_EXT')}),
                sum({num('EFECT_UEMOA_M_EXT')}), sum({num('EFECT_UEMOA_F_EXT')}),
                sum({num('EFECT_HORS_UEMOA_M_EXT')}), sum({num('EFECT_HORS_UEMOA_F_EXT')}),
                sum({num('TOT_EFECT_EXT')}), NULL::double, NULL::double, NULL::double, NULL::double,
                sum({num('FACT_M')}), sum({num('FACT_F')})
         FROM (SELECT DISTINCT * FROM effectif_externe_facture)
-        WHERE COD_CAT IN ('YH', 'YI', 'YJ', 'YK', 'YL', 'YM', 'YN', 'YO') GROUP BY 1, 2, 3
+        WHERE CODE IN ('YH', 'YI', 'YJ', 'YK', 'YL', 'YM', 'YN', 'YO') GROUP BY 1, 2, 3
     ), cat AS (SELECT * FROM {categories})
-    SELECT t.GREF_REGCOM AS identifiant, try_cast(t.AN_EXO AS integer) AS exercice, t.COD_CAT AS categorie_code, cat.libelle AS categorie, cat.personnel,
+    SELECT t.NCC AS identifiant, try_cast(t.EXERCICE AS integer) AS exercice, t.CODE AS categorie_code, cat.libelle AS categorie, cat.personnel,
            nh AS nationaux_hommes, nf AS nationaux_femmes, uh AS uemoa_hommes, uf AS uemoa_femmes,
            hh AS hors_uemoa_hommes, hf AS hors_uemoa_femmes, total AS effectif,
            salaires AS masse_salariale, salaires_nationaux AS masse_salariale_nationaux,
            salaires_uemoa AS masse_salariale_uemoa, salaires_hors_uemoa AS masse_salariale_hors_uemoa,
            fact_h AS facturation_hommes, fact_f AS facturation_femmes
-    FROM (SELECT * FROM interne UNION ALL SELECT * FROM exterieur) t JOIN cat ON cat.code = t.COD_CAT
+    FROM (SELECT * FROM interne UNION ALL SELECT * FROM exterieur) t JOIN cat ON cat.code = t.CODE
     """
     s, n = "string", "number"
     return SlayerModel(
@@ -951,14 +963,14 @@ def modele_actionnaires() -> SlayerModel:
     sql = f"""
     WITH libelles_pays AS (SELECT COD_PAYS AS code, min(LIB_PAYS) AS libelle FROM pays GROUP BY 1),
     zones AS (SELECT * FROM {zones})
-    SELECT n.GREF_REGCOM AS identifiant, try_cast(n.AN_EXO AS integer) AS exercice, try_cast(n.REF_LIG AS integer) AS rang, trim(n.RAISON_SOCIALE) AS actionnaire,
+    SELECT n.NCC AS identifiant, try_cast(n.EXERCICE AS integer) AS exercice, try_cast(n.CODE AS integer) AS rang, trim(n.ACTIONNAIRE) AS actionnaire,
            n.COD_PAYS AS pays_code, lp.libelle AS pays, zp.zone, zp.continent,
            nullif(trim(n.NAT_ACT_PART), '') AS nature_parts, try_cast(n.NBRE_PART AS double) AS nombre_parts,
            try_cast(n.MNT_TOT_PART AS double) AS montant_parts, nullif(trim(n.PAYS_RESIDENCE), '') AS pays_residence
-    FROM (SELECT DISTINCT REF_LIG, GREF_REGCOM, AN_EXO, RAISON_SOCIALE, COD_PAYS, NAT_ACT_PART, NBRE_PART, MNT_TOT_PART, PAYS_RESIDENCE FROM note_13) n
+    FROM (SELECT DISTINCT CODE, NCC, EXERCICE, ACTIONNAIRE, COD_PAYS, NAT_ACT_PART, NBRE_PART, MNT_TOT_PART, PAYS_RESIDENCE FROM note_13) n
     LEFT JOIN libelles_pays lp ON lp.code = n.COD_PAYS
     LEFT JOIN zones zp ON zp.code = n.COD_PAYS
-    WHERE upper(trim(coalesce(n.RAISON_SOCIALE, ''))) NOT IN ('TOTAL', 'APPORTEURS, CAPITAL NON APPELE')
+    WHERE upper(trim(coalesce(n.ACTIONNAIRE, ''))) NOT IN ('TOTAL', 'APPORTEURS, CAPITAL NON APPELE')
     """
     s, n = "string", "number"
     return SlayerModel(
@@ -988,12 +1000,12 @@ def modele_actionnaires() -> SlayerModel:
 
 def modele_charges() -> SlayerModel:
     sql = f"""
-    SELECT c.GREF_REGCOM AS identifiant, try_cast(c.AN_EXO AS integer) AS exercice, trim(c.NO_CPTE) AS compte, l.LIB_CHRG AS libelle,
+    SELECT c.NCC AS identifiant, try_cast(c.EXERCICE AS integer) AS exercice, trim(c.CODE) AS compte, l.LIB_CHRG AS libelle,
            sum({num('c.MNT_CHRG_EXO')}) AS montant, sum({num('c.MNT_CHRG_EXO_PRE')}) AS montant_exercice_precedent,
            coalesce(try_cast(l.CONSO_INTER AS double) = 1, false) AS consommation_intermediaire
     FROM (SELECT DISTINCT * FROM comp_charges) c
-    LEFT JOIN (SELECT NO_CPTE, min(LIB_CHRG) AS LIB_CHRG, min(CONSO_INTER) AS CONSO_INTER FROM ligne_comp_charges GROUP BY 1) l
-           ON l.NO_CPTE = c.NO_CPTE
+    LEFT JOIN (SELECT CODE, min(LIB_CHRG) AS LIB_CHRG, min(CONSO_INTER) AS CONSO_INTER FROM ligne_comp_charges GROUP BY 1) l
+           ON l.CODE = c.CODE
     GROUP BY 1, 2, 3, 4, 7
     """
     s, n, b = "string", "number", "boolean"
@@ -1018,8 +1030,8 @@ def modele_note(nom: str, table: str, libelles: dict, colonnes: list[tuple], des
     champs = ", ".join(f"sum({num(source)}) AS {cible}" for source, cible, _ in colonnes)
     sql = f"""
     WITH lib AS (SELECT * FROM {lib})
-    SELECT n.GREF_REGCOM AS identifiant, try_cast(n.AN_EXO AS integer) AS exercice, try_cast(n.REF_LIG AS integer) AS ligne, lib.libelle, {champs}
-    FROM (SELECT DISTINCT * FROM {table}) n LEFT JOIN lib ON lib.ligne = trim(n.REF_LIG)
+    SELECT n.NCC AS identifiant, try_cast(n.EXERCICE AS integer) AS exercice, try_cast(n.CODE AS integer) AS ligne, lib.libelle, {champs}
+    FROM (SELECT DISTINCT * FROM {table}) n LEFT JOIN lib ON lib.ligne = trim(n.CODE)
     GROUP BY 1, 2, 3, 4
     """
     return SlayerModel(
@@ -1072,6 +1084,9 @@ def modeles() -> list[SlayerModel]:
 
 
 # --------------------------------------------------------------------------- memoires metier
+# Remplacé par construire() par le contenu de la table forme_juridique de la base.
+DICTIONNAIRE_FORMES = "{dictionnaire des formes juridiques}"
+
 MEMOIRES = [
     ("kb.perimetre", "Périmètre de la base : la BDF",
      "Base de la Banque des données financières (BDF) de Côte d'Ivoire : états financiers SYSCOHADA déposés par les entreprises, "
@@ -1216,7 +1231,11 @@ MEMOIRES = [
     ("kb.controle", "Contrôle du capital : deux notions distinctes",
      "entreprises.type_controle est la déclaration de l'entreprise (Privé national, Privé étranger, Public, Non renseigné). "
      "indicateurs_entreprises.pays_controle est calculé à partir de l'actionnariat (note 13, système NORMAL) : pays qui cumule le plus "
-     "de parts ; en cas d'égalité la Côte d'Ivoire est prioritaire, puis le montant des parts, puis le premier actionnaire. "
+     "de parts ; en cas d'égalité, le pays le plus proche de la Côte d'Ivoire l'emporte : Côte d'Ivoire capitaux privés (03), "
+     "puis capitaux publics (00), pays voisins (Burkina Faso, Mali, Guinée), autres pays de l'UEMOA, autres pays d'Afrique, "
+     "Europe (la France d'abord), Amérique, Asie, autres ; dans un continent, un pays nommé passe avant le regroupement "
+     "« Autres pays... » (Autres européens hors UE avant Autres pays de l'UE) ; à rang égal, le montant des parts, "
+     "puis le premier actionnaire. "
      "Les tableaux « Contrôle financier » attribuent tout le capital (CA + HA) de l'entreprise à ce pays, regroupé par zone_controle. "
      "Codes Côte d'Ivoire : 00 capitaux publics, 03 capitaux privés.",
      ["entreprises.type_controle", "indicateurs_entreprises.pays_controle", "indicateurs_entreprises.zone_controle", "actionnaires.pays"]),
@@ -1235,10 +1254,10 @@ MEMOIRES = [
      "est en FCFA par personne : la diviser par 1 000 000 pour les millions. Sans valeur éligible, N/A.",
      ["ratios_centrale.productivite_par_employe", "indicateurs_entreprises.productivite_globale"]),
     ("kb.formes", "Formes juridiques et régimes fiscaux",
-     "Codes de forme juridique (NOTE 36) : 00 SA à participation publique, 01 SA, 02 SAS, 03 SARL, 04 SCS, 05 SNC, 06 SP, 07 GIE, "
-     "08 Association, 09 Autre forme juridique (souvent des entreprises individuelles). Seul le dernier chiffre du code déclaré "
-     "compte : un code 13 désigne une SARL, comme 03. Régimes fiscaux : Réel normal, Réel simplifié, Synthétique, Forfait.",
-     ["entreprises.forme_juridique", "entreprises.regime_fiscal"]),
+     "Codes de forme juridique (NOTE 36), selon le dictionnaire des formes juridiques : " + DICTIONNAIRE_FORMES + ". "
+     "Un code déclaré absent du dictionnaire est classé Autre forme juridique en attendant la correction de la base ; "
+     "entreprises.forme_juridique_code garde le code déclaré. Régimes fiscaux : Réel normal, Réel simplifié, Synthétique, Forfait.",
+     ["entreprises.forme_juridique", "entreprises.forme_juridique_code", "entreprises.regime_fiscal"]),
 ]
 
 # Requête en deux étapes (un exemple de requête SLayer ne peut contenir qu'une étape) : elle est
@@ -1447,7 +1466,7 @@ def controler_base(chemin=None) -> list[str]:
             colonnes.setdefault(table, set()).add(colonne)
 
         def compter(table, colonne, condition):
-            return con.execute(f"""SELECT count(*), count(DISTINCT GREF_REGCOM), list(DISTINCT CAST({colonne} AS VARCHAR))[1:3]
+            return con.execute(f"""SELECT count(*), count(DISTINCT NCC), list(DISTINCT CAST({colonne} AS VARCHAR))[1:3]
                                    FROM {table} WHERE {condition}""").fetchone()
 
         for table, montants in MONTANTS.items():
@@ -1458,12 +1477,15 @@ def controler_base(chemin=None) -> list[str]:
                                     f"AND coalesce(NOT isfinite({num(colonne)}), true)")
                 if n:
                     problemes.append(f"{table}.{colonne} : {n} montant(s) illisible(s) chez {entreprises} entreprise(s), ex. {exemples}")
-        for table in [t for t in (*TABLES_MILLESIMEES, "entreprise") if "AN_EXO" in colonnes.get(t, set())]:
+        if "forme_juridique" not in colonnes or not con.execute("SELECT count(*) FROM forme_juridique").fetchone()[0]:
+            problemes.append("forme_juridique : dictionnaire des formes juridiques absent ou vide ; relancer la migration "
+                             "(data/reference/FORME_JURIDIQUE.xlsx)")
+        for table in [t for t in (*TABLES_MILLESIMEES, "entreprise") if "EXERCICE" in colonnes.get(t, set())]:
             # La fiche entreprise peut ne pas être millésimée : seule une année renseignée mais invalide y est une anomalie.
-            renseigne = "trim(coalesce(AN_EXO, '')) <> '' AND " if table == "entreprise" else ""
-            n, entreprises, exemples = compter(table, "AN_EXO", f"{renseigne}({annee_valide('AN_EXO')}) IS NULL")
+            renseigne = "trim(coalesce(EXERCICE, '')) <> '' AND " if table == "entreprise" else ""
+            n, entreprises, exemples = compter(table, "EXERCICE", f"{renseigne}({annee_valide('EXERCICE')}) IS NULL")
             if n:
-                problemes.append(f"{table}.AN_EXO : {n} ligne(s) sans exercice valide chez {entreprises} entreprise(s), ex. {exemples}")
+                problemes.append(f"{table}.EXERCICE : {n} ligne(s) sans exercice valide chez {entreprises} entreprise(s), ex. {exemples}")
     return problemes
 
 
@@ -1473,10 +1495,23 @@ def chiffres_affaires_negatifs(chemin=None) -> list[tuple[int, int]]:
     with duckdb.connect(str(chemin or config.BASE_SOURCE), read_only=True) as con:
         return con.execute(f"""
             SELECT exercice, count(*) FROM (
-                SELECT GREF_REGCOM, {EX} AS exercice, sum({num('MNT_NET_EXO')}) AS ca
-                FROM (SELECT DISTINCT REF_LIG, GREF_REGCOM, AN_EXO, MNT_NET_EXO, MNT_NET_EXO_PRE, CODE_NOTE, COD_SYST FROM resultat)
-                WHERE REF_LIG IN ('XB', 'KA', 'KB') GROUP BY 1, 2
+                SELECT NCC, {EX} AS exercice, sum({num('MNT_NET_EXO')}) AS ca
+                FROM (SELECT DISTINCT CODE, NCC, EXERCICE, MNT_NET_EXO, MNT_NET_EXO_PRE, CODE_NOTE, COD_SYST FROM resultat)
+                WHERE CODE IN ('XB', 'KA', 'KB') GROUP BY 1, 2
             ) WHERE ca < 0 AND exercice IS NOT NULL GROUP BY 1 ORDER BY 1""").fetchall()
+
+
+def completer_memoire_formes(chemin=None) -> None:
+    """Inscrit dans la mémoire kb.formes le dictionnaire des formes juridiques chargé dans la base."""
+    import duckdb
+    with duckdb.connect(str(chemin or config.BASE_SOURCE), read_only=True) as con:
+        lignes = con.execute("""SELECT lpad(CAST(try_cast(CODE AS integer) AS varchar), 2, '0'), trim(LIBELLE)
+                                FROM forme_juridique WHERE try_cast(CODE AS integer) IS NOT NULL
+                                ORDER BY try_cast(CODE AS integer)""").fetchall()
+    dictionnaire = ", ".join(f"{code} {libelle}" for code, libelle in lignes)
+    for i, (identifiant, resume, texte_memoire, entites) in enumerate(MEMOIRES):
+        if DICTIONNAIRE_FORMES in texte_memoire:
+            MEMOIRES[i] = (identifiant, resume, texte_memoire.replace(DICTIONNAIRE_FORMES, dictionnaire), entites)
 
 
 def construire() -> None:
@@ -1493,6 +1528,13 @@ def construire() -> None:
     for exercice, nombre in chiffres_affaires_negatifs():
         print(f"Information : {nombre} entreprise(s) déclarent un chiffre d'affaires négatif en {exercice} "
               "(conservé dans les totaux, exclu de la répartition par tranche de CA).")
+    import duckdb
+    with duckdb.connect(str(config.BASE_SOURCE), read_only=True) as con:
+        nombre, codes = formes_juridiques_hors_dictionnaire(con)
+    if nombre:
+        print(f"Information : {nombre} entreprise(s) déclarent un code de forme juridique absent du dictionnaire "
+              f"({', '.join(codes)}) : classées Autre forme juridique en attendant la correction de la base.")
+    completer_memoire_formes()
     config.STOCKAGE_SLAYER.parent.mkdir(parents=True, exist_ok=True)
     for fichier in config.STOCKAGE_SLAYER.parent.glob(config.STOCKAGE_SLAYER.name + "*"):
         fichier.unlink()

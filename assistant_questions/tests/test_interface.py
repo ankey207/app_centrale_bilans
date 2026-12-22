@@ -16,7 +16,7 @@ class AvertissementInterface(unittest.TestCase):
             con=base_test(base)
             entreprise(con,"test")
             for cat,nombre in [("YA",5),("YB",5),("YC",5),("YD",5),("YE",30),("YF",25),("YG",5)]:
-                inserer(con,"effectif_interne_salaire",GREF_REGCOM="test",COD_CAT=cat,TOT_EFECT_INT=nombre)
+                inserer(con,"effectif_interne_salaire",NCC="test",CODE=cat,TOT_EFECT_INT=nombre)
             con.close()
             app=Path(__file__).resolve().parents[1]/"app.py"
             with patch.object(connaissances.config,"BASE_SOURCE",base):
@@ -30,7 +30,7 @@ class AvertissementInterface(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="test_interface_charges_") as dossier:
             base = Path(dossier) / "source.duckdb"
             con = base_test(base)
-            inserer(con, "comp_charges", GREF_REGCOM="test", NO_CPTE="RM", MNT_CHRG_EXO="3e24")
+            inserer(con, "comp_charges", NCC="test", CODE="RM", MNT_CHRG_EXO="3e24")
             con.close()
             app = Path(__file__).resolve().parents[1] / "app.py"
             with patch.object(connaissances.config, "BASE_SOURCE", base):

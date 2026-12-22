@@ -24,9 +24,9 @@ class PopulationIntegrationTest(unittest.TestCase):
             conn.execute("INSERT INTO activites VALUES ('A01010101', 'Classe', 'A010101')")
             conn.execute("INSERT INTO secteur_activite VALUES ('A010101', 'Activité', 'A0101')")
             conn.execute("INSERT INTO sous_division_activite VALUES ('A0101', 'Groupe', 'A01')")
-            conn.execute("INSERT INTO entreprise (GREF_REGCOM, COD_CLS_ACTI, COD_SECT_ACTI, COD_DIV_ACTI, NOM_ENT, SYS_PRAT) VALUES ('E1', 'INCONNU', 'A010101', 'MAUVAIS', 'Entreprise secteur connu', 'NORMAL')")
-            conn.execute("INSERT INTO entreprise (GREF_REGCOM, NOM_ENT, SYS_PRAT) VALUES ('E2', 'Entreprise non renseignée', 'NORMAL')")
-            conn.execute("INSERT INTO resultat (GREF_REGCOM, REF_LIG, MNT_NET_EXO) VALUES ('E1', 'XB', '100'), ('E1', 'XC', '50'), ('E2', 'XB', '200')")
+            conn.execute("INSERT INTO entreprise (NCC, COD_CLS_ACTI, COD_SECT_ACTI, COD_DIV_ACTI, RAISON_SOCIALE, SYS_PRAT) VALUES ('E1', 'INCONNU', 'A010101', 'MAUVAIS', 'Entreprise secteur connu', 'NORMAL')")
+            conn.execute("INSERT INTO entreprise (NCC, RAISON_SOCIALE, SYS_PRAT) VALUES ('E2', 'Entreprise non renseignée', 'NORMAL')")
+            conn.execute("INSERT INTO resultat (NCC, CODE, MNT_NET_EXO) VALUES ('E1', 'XB', '100'), ('E1', 'XC', '50'), ('E2', 'XB', '200')")
 
     def test_reference_synthese_inclut_la_ligne_non_renseignee(self):
         labels = moteur.secteurs_depuis_duckdb(self.database, self.database, avec_libelle=True)

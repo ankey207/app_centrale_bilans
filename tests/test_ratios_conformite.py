@@ -33,19 +33,19 @@ class RatiosConformiteTest(unittest.TestCase):
 
     def enterprise(self, conn, code, system="NORMAL"):
         conn.execute(
-            "INSERT INTO entreprise (GREF_REGCOM, COD_CLS_ACTI, COD_SECT_ACTI, COD_DIV_ACTI, SYS_PRAT) VALUES (?, 'A01010101', 'A010101', 'A01', ?)",
+            "INSERT INTO entreprise (NCC, COD_CLS_ACTI, COD_SECT_ACTI, COD_DIV_ACTI, SYS_PRAT) VALUES (?, 'A01010101', 'A010101', 'A01', ?)",
             [code, system],
         )
 
     def amounts(self, conn, table, values, enterprise="E1"):
         for ref, amount in values.items():
             conn.execute(
-                f"INSERT INTO {table} (GREF_REGCOM, REF_LIG, MNT_NET_EXO) VALUES (?, ?, ?)",
+                f"INSERT INTO {table} (NCC, CODE, MNT_NET_EXO) VALUES (?, ?, ?)",
                 [enterprise, ref, str(amount)],
             )
 
     def use_smt(self, conn):
-        conn.execute("UPDATE entreprise SET SYS_PRAT='SMT' WHERE GREF_REGCOM='E1'")
+        conn.execute("UPDATE entreprise SET SYS_PRAT='SMT' WHERE NCC='E1'")
 
     def run_function(self, function, *args, **kwargs):
         with contextlib.redirect_stdout(io.StringIO()), Acces_duckdb.session_sql():
@@ -115,7 +115,7 @@ class RatiosConformiteTest(unittest.TestCase):
             self.amounts(conn, "resultat", {"XC": 20_000_000})
             self.enterprise(conn, "E2")
             self.amounts(conn, "resultat", {"XC": 60_000_000}, "E2")
-            conn.execute("INSERT INTO effectif_externe_facture (GREF_REGCOM, COD_CAT, TOT_EFECT_EXT) VALUES ('E1', 'YO', '10'), ('E2', 'YO', '20')")
+            conn.execute("INSERT INTO effectif_externe_facture (NCC, CODE, TOT_EFECT_EXT) VALUES ('E1', 'YO', '10'), ('E2', 'YO', '20')")
 
         self.assertEqual(sorted(self.ratios()[20]), [2.0, 3.0])
         expected = [2.5, 2.0, 2.25, 2.5, 2.75, 3.0, 0.5]
@@ -137,7 +137,7 @@ class RatiosConformiteTest(unittest.TestCase):
         with duckdb.connect(self.database) as conn:
             self.use_smt(conn)
             self.amounts(conn, "resultat", {"KX": 100_000_000, "JA": 20_000_000, "XC": 20_000_000})
-            conn.execute("INSERT INTO effectif_externe_facture (GREF_REGCOM, COD_CAT, TOT_EFECT_EXT) VALUES ('E1', 'YO', '10')")
+            conn.execute("INSERT INTO effectif_externe_facture (NCC, CODE, TOT_EFECT_EXT) VALUES ('E1', 'YO', '10')")
         self.assertEqual(self.ratios()[20], [])
         book = self.book("ACTIVITE A010101")
         self.run_function(moteur.ratio, "A010101", book)
@@ -148,7 +148,7 @@ class RatiosConformiteTest(unittest.TestCase):
             self.amounts(conn, "resultat", {"XC": 20_000_000})
             self.enterprise(conn, "E2", "SMT")
             self.amounts(conn, "resultat", {"KX": 100_000_000, "JA": 20_000_000}, "E2")
-            conn.execute("INSERT INTO effectif_externe_facture (GREF_REGCOM, COD_CAT, TOT_EFECT_EXT) VALUES ('E1', 'YO', '10'), ('E2', 'YO', '10')")
+            conn.execute("INSERT INTO effectif_externe_facture (NCC, CODE, TOT_EFECT_EXT) VALUES ('E1', 'YO', '10'), ('E2', 'YO', '10')")
         book = self.book("ACTIVITE A010101")
         self.run_function(moteur.ratio, "A010101", book)
         self.assertEqual(book.workbook.active["E251"].value, 2.0)
@@ -157,13 +157,13 @@ class RatiosConformiteTest(unittest.TestCase):
     def test_productivite_normal_xc_absent_reste_indisponible(self):
         with duckdb.connect(self.database) as conn:
             self.amounts(conn, "resultat", {"XI": 20})
-            conn.execute("INSERT INTO effectif_externe_facture (GREF_REGCOM, COD_CAT, TOT_EFECT_EXT) VALUES ('E1', 'YO', '10')")
+            conn.execute("INSERT INTO effectif_externe_facture (NCC, CODE, TOT_EFECT_EXT) VALUES ('E1', 'YO', '10')")
         self.assertEqual(self.ratios()[20], [])
 
     def test_productivite_normal_xc_nul_reste_un_vrai_zero(self):
         with duckdb.connect(self.database) as conn:
             self.amounts(conn, "resultat", {"XC": 0})
-            conn.execute("INSERT INTO effectif_externe_facture (GREF_REGCOM, COD_CAT, TOT_EFECT_EXT) VALUES ('E1', 'YO', '10')")
+            conn.execute("INSERT INTO effectif_externe_facture (NCC, CODE, TOT_EFECT_EXT) VALUES ('E1', 'YO', '10')")
         self.assertEqual(self.ratios()[20], [0.0])
 
 

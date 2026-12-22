@@ -1,9 +1,11 @@
+import sys
 from unittest.mock import patch
 import tempfile
 from pathlib import Path
 import unittest
 
-from fixtures import base_test, connaissances, effectif, entreprise, indicateurs, inserer, ligne_entreprise, postes, ratios
+from fixtures import (base_test, connaissances, effectif, entreprise, indicateurs, inserer, libelles_formes, ligne_entreprise,
+                      postes, ratios)
 
 
 class CalculsFinanciers(unittest.TestCase):
@@ -189,14 +191,17 @@ class CalculsFinanciers(unittest.TestCase):
         cur = self.con.execute("SELECT systeme_comptable FROM (" + connaissances.modele_entreprises().sql + ")")
         self.assertEqual(cur.fetchone()[0], "SMT")
 
-    def test_forme_juridique_lue_sur_le_dernier_chiffre_du_code(self):
-        sarl = "Société à responsabilité limitée (SARL)"
-        attendus = {"03": ("03", sarl), "13": ("03", sarl), "3": ("03", sarl), "3.0": ("03", sarl),
-                    "19": ("09", "Autre forme juridique"), "10": ("00", "Société anonyme (SA) à participation publique"),
-                    None: (None, None)}
+    def test_forme_juridique_selon_le_dictionnaire(self):
+        formes = libelles_formes()
+        sarl, autre = formes["3"], formes["9"]
+        # Un code absent du dictionnaire (13, 19, texte) garde son code et prend le libellé « Autre forme juridique ».
+        attendus = {"03": ("03", sarl), "3": ("03", sarl), "3.0": ("03", sarl), "00": ("00", formes["0"]),
+                    "10": ("10", formes["10"]), "11": ("11", formes["11"]), "12": ("12", formes["12"]),
+                    "09": ("09", autre), "13": ("13", autre), "19": ("19", autre), "SA": ("SA", autre),
+                    None: (None, None), "  ": (None, None)}
         for numero, code in enumerate(attendus):
             entreprise(self.con, f"e{numero}")
-            self.con.execute("UPDATE entreprise SET COD_FRM_JUR = ? WHERE GREF_REGCOM = ?", [code, f"e{numero}"])
+            self.con.execute("UPDATE entreprise SET COD_FRM_JUR = ? WHERE NCC = ?", [code, f"e{numero}"])
         lignes = self.con.execute("SELECT identifiant, forme_juridique_code, forme_juridique FROM ("
                                   + connaissances.modele_entreprises().sql + ")").fetchall()
         obtenus = {identifiant: (code, libelle) for identifiant, code, libelle in lignes}
@@ -214,17 +219,18 @@ class ImagesEconomiques(unittest.TestCase):
         for ident, ville, attendue in [("a", "abj", "abj"), ("b", "ABIDJAN CEDEX", "ABIDJAN CEDEX"),
                                        ("c", "01 BP 12 Abidjan", "01 BP 12 Abidjan"), ("d", "   ", None), ("e", None, None)]:
             entreprise(self.con, ident)
-            self.con.execute("UPDATE entreprise SET VILLE_ENT = ? WHERE GREF_REGCOM = ?", [ville, ident])
+            self.con.execute("UPDATE entreprise SET VILLE_ENT = ? WHERE NCC = ?", [ville, ident])
             with self.subTest(ville=ville):
                 self.assertEqual(ligne_entreprise(self.con, ident)["ville"], attendue)
         self.assertNotIn("localite", ligne_entreprise(self.con, "a"))
 
     def test_categorie_juridique_des_images_economiques(self):
-        attendus = {"00": "Etablissement public", "01": "Société Anonyme", "12": "Société Anonyme", "13": "SARL",
-                    "9": "Entreprise individuelle", "05": "Autres", None: "Autres"}
+        attendus = {"00": "Etablissement public", "01": "Société Anonyme", "02": "Société Anonyme", "03": "SARL",
+                    "3.0": "SARL", "10": "Entreprise individuelle", "09": "Autres", "9": "Autres", "11": "Autres",
+                    "12": "Autres", "13": "Autres", "05": "Autres", None: "Autres"}
         for numero, (code, categorie) in enumerate(attendus.items()):
             entreprise(self.con, f"e{numero}")
-            self.con.execute("UPDATE entreprise SET COD_FRM_JUR = ? WHERE GREF_REGCOM = ?", [code, f"e{numero}"])
+            self.con.execute("UPDATE entreprise SET COD_FRM_JUR = ? WHERE NCC = ?", [code, f"e{numero}"])
             with self.subTest(code=code):
                 self.assertEqual(ligne_entreprise(self.con, f"e{numero}")["categorie_juridique"], categorie)
 
@@ -300,12 +306,32 @@ class PlusieursExercices(unittest.TestCase):
         con = base_test(entreprise_millesimee=True)
         self.addCleanup(con.close)
         inserer(con, "secteur_activite", COD_SECT_ACTI="B020101", LIB_SECT_ACTI="Autre activité", COD_SDIV_ACTI="B0201")
-        entreprise(con, "a", AN_EXO="2023")
-        entreprise(con, "a", AN_EXO="2024", COD_CLS_ACTI="", COD_SECT_ACTI="B020101")
+        entreprise(con, "a", EXERCICE="2023")
+        entreprise(con, "a", EXERCICE="2024", COD_CLS_ACTI="", COD_SECT_ACTI="B020101")
         postes(con, "a", "resultat", exercice="2023", XB=100)
         postes(con, "a", "resultat", exercice="2024", XB=300)
         self.assertEqual(self.entreprises(con), [("a", 2023, "A010101"), ("a", 2024, "B020101")])
         self.assertEqual(indicateurs(con, "a", 2024)["chiffre_affaires"], 300)
+
+
+class PaysControle(unittest.TestCase):
+    """Même règle que les feuilles ControleFinancier : égalités départagées par la proximité avec la Côte d'Ivoire."""
+
+    def test_egalites_et_parts_a_zero(self):
+        sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests"))
+        from test_centrale_calculs import PaysControleTest
+        con = base_test()
+        self.addCleanup(con.close)
+        for code in sorted({p for actionnaires, _ in PaysControleTest.CAS.values() for p, _, _ in actionnaires}):
+            inserer(con, "pays", COD_PAYS=code, LIB_PAYS=f"Pays {code}")
+        for ident, (actionnaires, attendu) in PaysControleTest.CAS.items():
+            entreprise(con, ident)
+            postes(con, ident, "passif", CA=1000)
+            for ligne, (pays, parts, montant) in enumerate(actionnaires, start=1):
+                inserer(con, "note_13", NCC=ident, CODE=ligne, ACTIONNAIRE=f"Actionnaire {ligne}",
+                        COD_PAYS=pays, NBRE_PART=parts, MNT_TOT_PART=montant, EXERCICE="2024")
+            with self.subTest(entreprise=ident):
+                self.assertEqual(indicateurs(con, ident)["pays_controle_code"], attendu)
 
 if __name__ == "__main__":
     unittest.main()

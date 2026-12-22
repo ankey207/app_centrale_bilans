@@ -353,10 +353,10 @@ def aggregation_bilan(serveur_name:str,user:str,password:str,bd_name:str,element
     resultats=Acces_sql.lancement_scripts_sql(serveur_name,user,password,bd_name,scripts)
     secteur=[ligne[0] for ligne in resultats[1]] # Codes des secteurs activités
     valeurs=[ligne[2] for ligne in resultats[0]] # MNT_NET_EXO
-    code_lig=[ligne[0] for ligne in resultats[0]] # REF_LIG
+    code_lig=[ligne[0] for ligne in resultats[0]] # CODE
     # Cette liste contient le nombre de résultats de la première requête lié à chaque secteur dans l'ordre de la liste secteur ci-dessus
     nombre_data=[ligne[1] for ligne in resultats[1]]
-    # Création d'un dictionnaire qui a pour clé un secteur d'activité et pour valeur un dictionnaire de la forme clé=REF_LIG et 'valeur'=MNT_NET_EXO associé à REF_LIG
+    # Création d'un dictionnaire qui a pour clé un secteur d'activité et pour valeur un dictionnaire de la forme clé=CODE et 'valeur'=MNT_NET_EXO associé à CODE
 
     dict_data=dictionnaire_data(secteur,code_lig,valeurs,nombre_data)
 
@@ -1129,8 +1129,8 @@ def nombres_entreprises_par_activite(serveur_name:str,bd_name:str)->dict:
     """
     resultats=_requete_population(serveur_name,bd_name,"""
         SELECT COD_SECT_ACTI AS activite,
-               count(DISTINCT GREF_REGCOM) FILTER (WHERE upper(trim(SYS_PRAT))='NORMAL') AS normal,
-               count(DISTINCT GREF_REGCOM) FILTER (WHERE replace(upper(trim(SYS_PRAT)),'.','')='SMT') AS smt
+               count(DISTINCT NCC) FILTER (WHERE upper(trim(SYS_PRAT))='NORMAL') AS normal,
+               count(DISTINCT NCC) FILTER (WHERE replace(upper(trim(SYS_PRAT)),'.','')='SMT') AS smt
         FROM entreprise GROUP BY 1
     """)
     return {str(activite).strip():(int(normal),int(smt)) for activite,normal,smt in resultats.itertuples(index=False,name=None)}
@@ -1387,11 +1387,11 @@ def bilan(serveur_name:str,user:str,password:str,bd_name:str,fichier:xlwings.Boo
             dict_data=dictionnaire_data(secteurs=secteurs,code_variable=code_bilan,valeurs=liste_valeurs[j],nombre_data_par_sect=nombre_data)
             id_code_actif=[i for i in range(len(type))  if type[i]=="actif"]
             code_actif=[code_bilan[i] for i in id_code_actif]
-            code_actif=list(set(code_actif)) # Les codes bilans (REF_LIG) où chaque element est pris une seule fois
+            code_actif=list(set(code_actif)) # Les codes bilans (CODE) où chaque element est pris une seule fois
             code_actif=CODES_ACTIF.copy() # Ordre de presentation de la maquette. # Pour ordonner de manière alphabétique
             id_code_passif=[i for i in range(len(type))  if type[i]=="passif"]
             code_passif=[code_bilan[i] for i in id_code_passif]
-            code_passif=list(set(code_passif)) # Les codes bilans (REF_LIG) où chaque element est pris une seule fois
+            code_passif=list(set(code_passif)) # Les codes bilans (CODE) où chaque element est pris une seule fois
             code_passif=CODES_PASSIF.copy() # Ordre de presentation de la maquette. # Pour ordonner de manière alphabétique
 
             if choix=="actif":
@@ -1571,12 +1571,12 @@ def repartition_va_CaStockageProduit(serveur_name:str,user:str,password:str,bd_n
 
     secteur=[ligne[0] for ligne in resultats[1]] # Codes des secteurs activités
     valeurs=[ligne[2] for ligne in resultats[0]] # MNT_NET_EXO
-    code_lig=[ligne[0] for ligne in resultats[0]] # REF_LIG
+    code_lig=[ligne[0] for ligne in resultats[0]] # CODE
 
     # Cette liste contient le nombre de résultats de la première requête lié à chaque secteur dans l'ordre de la liste secteur ci-dessus
     nombre_data=[ligne[1] for ligne in resultats[1]]
 
-    # Création d'un dictionnaire qui a pour clé un secteur d'activité et pour valeur un dictionnaire de la forme clé=REF_LIG et 'valeur'=MNT_NET_EXO associé à REF_LIG
+    # Création d'un dictionnaire qui a pour clé un secteur d'activité et pour valeur un dictionnaire de la forme clé=CODE et 'valeur'=MNT_NET_EXO associé à CODE
     dict_data=dictionnaire_data(secteurs=secteur,code_variable=code_lig,valeurs=valeurs,nombre_data_par_sect=nombre_data)
     
     ## Création des variables pour le tableau de répartition de la valeur ajoutée 
@@ -1733,12 +1733,12 @@ def StructureBilan(serveur_name:str,user:str,password:str,bd_name:str,fichier:xl
 
     secteur=[ligne[0] for ligne in resultats[1]] # Codes des secteurs activités
     valeurs=[ligne[2] for ligne in resultats[0]] # MNT_NET_EXO
-    code_lig=[ligne[0] for ligne in resultats[0]] # REF_LIG
+    code_lig=[ligne[0] for ligne in resultats[0]] # CODE
 
     # Cette liste contient le nombre de résultats de la première requête lié à chaque secteur dans l'ordre de la liste secteur ci-dessus
     nombre_data=[ligne[1] for ligne in resultats[1]]
 
-    # Création d'un dictionnaire qui a pour clé un secteur d'activité et pour valeur un dictionnaire de la forme clé=REF_LIG et 'valeur'=MNT_NET_EXO associé à REF_LIG
+    # Création d'un dictionnaire qui a pour clé un secteur d'activité et pour valeur un dictionnaire de la forme clé=CODE et 'valeur'=MNT_NET_EXO associé à CODE
     dict_data=dictionnaire_data(secteurs=secteur,code_variable=code_lig,valeurs=valeurs,nombre_data_par_sect=nombre_data)
 
     # Création des variables 
@@ -1838,7 +1838,7 @@ def ControleFinancier(serveur_name:str,user:str,password:str,bd_name:str,fichier
     # Cette liste contient le nombre de résultats de la première requête lié à chaque secteur dans l'ordre de la liste secteur ci-dessus
     nombre_data=[ligne[1] for ligne in resultats[1]]
 
-    # Création d'un dictionnaire qui a pour clé un secteur d'activité et pour valeur un dictionnaire de la forme clé=REF_LIG et 'valeur'=MNT_NET_EXO associé à REF_LIG
+    # Création d'un dictionnaire qui a pour clé un secteur d'activité et pour valeur un dictionnaire de la forme clé=CODE et 'valeur'=MNT_NET_EXO associé à CODE
 
     dict_data=dictionnaire_data(secteurs=secteur,code_variable=code_pays,valeurs=valeurs,nombre_data_par_sect=nombre_data)
     
@@ -2602,11 +2602,11 @@ def bilan_secteur(serveur_name:str,user:str,password:str,bd_name:str,fichier:xlw
             dict_data=dictionnaire_data(secteurs=secteurs,code_variable=code_bilan,valeurs=liste_valeurs[j],nombre_data_par_sect=nombre_data)
             id_code_actif=[i for i in range(len(type))  if type[i]=="actif"]
             code_actif=[code_bilan[i] for i in id_code_actif]
-            code_actif=list(set(code_actif)) # Les codes bilans (REF_LIG) où chaque element est pris une seule fois
+            code_actif=list(set(code_actif)) # Les codes bilans (CODE) où chaque element est pris une seule fois
             code_actif=CODES_ACTIF.copy() # Ordre de presentation de la maquette. # Pour ordonner de manière alphabétique
             id_code_passif=[i for i in range(len(type))  if type[i]=="passif"]
             code_passif=[code_bilan[i] for i in id_code_passif]
-            code_passif=list(set(code_passif)) # Les codes bilans (REF_LIG) où chaque element est pris une seule fois
+            code_passif=list(set(code_passif)) # Les codes bilans (CODE) où chaque element est pris une seule fois
             code_passif=CODES_PASSIF.copy() # Ordre de presentation de la maquette. # Pour ordonner de manière alphabétique
 
             ele_match=[ele for ele in secteurs if ele[:7]==code_secteur]

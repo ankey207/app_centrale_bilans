@@ -217,6 +217,33 @@ configurées dans `REFERENCE_SOURCE_FILES` ; `SOURCE_FILES` regroupe les deux
 ensembles. La variable `BASES_2023_DIR` conserve un nom historique, mais pointe
 actuellement vers `data/exercice_2024/`.
 
+### Noms des colonnes
+
+Toutes les tables de la base utilisent les mêmes noms, ceux des fichiers de
+`data/exercice_2024/` :
+
+| Colonne | Contenu | Ancien nom |
+|---|---|---|
+| `NCC` | identifiant de l'entreprise | `GREF_REGCOM` |
+| `RAISON_SOCIALE` | nom de l'entreprise | `NOM_ENT` |
+| `EXERCICE` | exercice comptable | `AN_EXO` |
+| `CODE` | poste comptable, ligne ou catégorie | `REF_LIG`, `COD_CAT`, `NO_CPTE` |
+
+Cas particuliers :
+
+- dans `note_13`, `ACTIONNAIRE` est le nom de l'actionnaire, et
+  `RAISON_SOCIALE` celui de l'entreprise déclarante ;
+- dans `ligne_cat_prof`, `CODE` est la catégorie (YA à YO) et `RANG` son
+  ordre d'affichage (l'ancien `REF_LIG`) ;
+- `ligne_comp_charges` garde `REF_CHRG` ;
+- `entreprise` porte `EXERCICE` et `LIBELLE_ACTIVITE` (ancien `LIB_ACTI`) ;
+- `COD_SYS` des fichiers actif et passif est chargé dans `COD_SYST`.
+
+La migration accepte encore les anciens noms (`ANCIENS_NOMS` et
+`COLUMN_ALIASES`) : fichiers des exercices précédents et fichiers de référence
+`LIGNE_*`, qui n'ont pas été renommés. Elle ne s'en sert que si la colonne
+nouvelle est absente du fichier.
+
 Mode alternatif, avec recherche récursive dans les dossiers fournis :
 
 ```powershell
@@ -235,8 +262,16 @@ actif, passif, tft, resultat, effectif_interne_salaire,
 effectif_externe_facture, entreprise, activites, secteur_activite,
 sous_division_activite, comp_charges, note_03c_t3, note_13, note_28,
 ligne_actifs, ligne_passifs, ligne_resultat, ligne_tft, ligne_cat_prof,
-ligne_comp_charges, pays
+ligne_comp_charges, pays, forme_juridique
 ```
+
+`forme_juridique` est le dictionnaire des formes juridiques (NOTE 36), chargé
+depuis `data/reference/FORME_JURIDIQUE.xlsx` (codes 0 à 12). L'image
+économique (tableau 1) et l'assistant lisent le code déclaré en entier :
+00 Etablissement public, 01 et 02 Société Anonyme, 03 SARL, 10 Entreprise
+individuelle, tout autre code dans « Autres ». Un code absent du dictionnaire
+est classé « Autre forme juridique » et signalé dans les avertissements de
+production (règle commune : `APP/declarations_comptables.py`).
 
 Les fichiers introuvables sont signalés et les tables sans source sont créées
 vides. Vérifier le journal de migration avant la production : une migration

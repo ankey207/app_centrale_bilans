@@ -91,7 +91,7 @@ class RequetesSlayer(unittest.IsolatedAsyncioTestCase):
     async def test_exemple_permanents_conserve_la_nationalite_de_yf(self):
         con=__import__("duckdb").connect(str(self.base))
         con.execute("""INSERT INTO effectif_interne_salaire
-            (GREF_REGCOM,COD_CAT,TOT_EFECT_INT,EFECT_NAT_M_INT,EFECT_NAT_F_INT,
+            (NCC,CODE,TOT_EFECT_INT,EFECT_NAT_M_INT,EFECT_NAT_F_INT,
              EFECT_UEMOA_M_INT,EFECT_UEMOA_F_INT,EFECT_HORS_UEMOA_M_INT,EFECT_HORS_UEMOA_F_INT)
             VALUES ('a','YF','25','22','0','3','0','0','0')""")
         con.close()
@@ -106,7 +106,7 @@ class RequetesSlayer(unittest.IsolatedAsyncioTestCase):
     async def test_exemple_permanents_ventilation_partielle(self):
         con=__import__("duckdb").connect(str(self.base))
         con.execute("""INSERT INTO effectif_interne_salaire
-            (GREF_REGCOM,COD_CAT,TOT_EFECT_INT,EFECT_NAT_M_INT,EFECT_UEMOA_M_INT)
+            (NCC,CODE,TOT_EFECT_INT,EFECT_NAT_M_INT,EFECT_UEMOA_M_INT)
             VALUES ('a','YF','25','22','3')""")
         con.close()
         query=next(q for ident,_,q in connaissances.REQUETES_TYPES if ident=="kb.ex.permanents-nationaux")
@@ -117,7 +117,7 @@ class RequetesSlayer(unittest.IsolatedAsyncioTestCase):
 
     async def test_exemple_permanents_sans_ventilation_reste_indisponible(self):
         con=__import__("duckdb").connect(str(self.base))
-        con.execute("INSERT INTO effectif_interne_salaire (GREF_REGCOM,COD_CAT,TOT_EFECT_INT) VALUES ('a','YF','25')")
+        con.execute("INSERT INTO effectif_interne_salaire (NCC,CODE,TOT_EFECT_INT) VALUES ('a','YF','25')")
         con.close()
         query=next(q for ident,_,q in connaissances.REQUETES_TYPES if ident=="kb.ex.permanents-nationaux")
         r=await self.engine.execute(query=query)
@@ -145,8 +145,8 @@ class RequetesSlayer(unittest.IsolatedAsyncioTestCase):
 
     async def test_part_de_marche_du_top_n_en_deux_etapes(self):
         con = __import__("duckdb").connect(str(self.base))
-        con.execute("UPDATE resultat SET MNT_NET_EXO = '300' WHERE GREF_REGCOM = 'b' AND REF_LIG = 'XB'")
-        con.execute("UPDATE resultat SET MNT_NET_EXO = '60' WHERE GREF_REGCOM = 'smt' AND REF_LIG = 'KA'")
+        con.execute("UPDATE resultat SET MNT_NET_EXO = '300' WHERE NCC = 'b' AND CODE = 'XB'")
+        con.execute("UPDATE resultat SET MNT_NET_EXO = '60' WHERE NCC = 'smt' AND CODE = 'KA'")
         con.close()
         # CA : 1000, 300, 100, 60 ; l'entreprise sans CA ne compte pas.
         r = await self.engine.execute(query=connaissances.PART_MARCHE_TOP)

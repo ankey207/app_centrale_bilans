@@ -12,6 +12,7 @@ from openpyxl.utils.cell import range_boundaries
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "APP"))
+import declarations_comptables as declarations
 import module_image_economique as image
 
 
@@ -25,7 +26,7 @@ def enterprises_fixture():
         "Chiffre_Affaire": [10, 20, 30],
         "Valeur_Ajoutee": [2, 4, 6],
         "Resultat": [1, 2, 3],
-        "NOM_ENT": ["Entreprise A", "Entreprise B", "Entreprise C"],
+        "RAISON_SOCIALE": ["Entreprise A", "Entreprise B", "Entreprise C"],
         "SIGLE_ENT": ["A", "B", "C"],
         "COD_SECT_ACTI": ["0111"] * 3,
     })
@@ -242,13 +243,14 @@ class EconomicCommentsTests(unittest.TestCase):
 
 
 class LegalFormClassificationTests(unittest.TestCase):
-    def test_only_last_digit_of_legal_form_code_is_used(self):
+    def test_legal_form_lines_follow_the_dictionary(self):
+        # Dictionnaire data/reference/FORME_JURIDIQUE.xlsx : 09 = Autre forme juridique, 10 = Entreprise individuelle.
+        # Un code absent du dictionnaire (13, 18, 19...) va dans « Autres » en attendant la correction de la base.
         expected = {
-            "01": "Société Anonyme", "11": "Société Anonyme", "02": "Société Anonyme", "12": "Société Anonyme",
-            "03": "SARL", "13": "SARL", "3": "SARL",
-            "09": "Entreprise individuelle", "19": "Entreprise individuelle",
-            "00": "Etablissement public", "10": "Etablissement public", "0": "Etablissement public",
-            "08": "Autres", "18": "Autres", None: "Autres",
+            "01": "Société Anonyme", "02": "Société Anonyme", "03": "SARL", "3": "SARL", "3.0": "SARL",
+            "00": "Etablissement public", "0": "Etablissement public", "10": "Entreprise individuelle",
+            "09": "Autres", "11": "Autres", "12": "Autres", "13": "Autres", "18": "Autres", "19": "Autres",
+            "08": "Autres", "SARL": "Autres", None: "Autres",
         }
         with tempfile.TemporaryDirectory() as temp:
             database = str(Path(temp) / "fixture.duckdb")
@@ -257,15 +259,41 @@ class LegalFormClassificationTests(unittest.TestCase):
                 conn.execute("INSERT INTO secteur_activite VALUES ('A010101', 'Activité', 'A0101')")
                 for number, code in enumerate(expected):
                     conn.execute(
-                        "INSERT INTO entreprise (GREF_REGCOM, COD_SECT_ACTI, NOM_ENT, COD_FRM_JUR, SYS_PRAT) VALUES (?, 'A010101', ?, ?, 'NORMAL')",
+                        "INSERT INTO entreprise (NCC, COD_SECT_ACTI, RAISON_SOCIALE, COD_FRM_JUR, SYS_PRAT) VALUES (?, 'A010101', ?, ?, 'NORMAL')",
                         [f"E{number}", f"code {code}", code],
                     )
-                    conn.execute("INSERT INTO resultat (GREF_REGCOM, REF_LIG, MNT_NET_EXO) VALUES (?, 'XB', '100')", [f"E{number}"])
+                    conn.execute("INSERT INTO resultat (NCC, CODE, MNT_NET_EXO) VALUES (?, 'XB', '100')", [f"E{number}"])
             enterprises = image.load_enterprises_from_duckdb(database, "activite")
-        forms = dict(zip(enterprises["NOM_ENT"], enterprises["Forme_Juridique"]))
+        forms = dict(zip(enterprises["RAISON_SOCIALE"], enterprises["Forme_Juridique"]))
         self.assertEqual(forms, {f"code {code}": label for code, label in expected.items()})
         # Chaque forme doit tomber sur une ligne existante du tableau 1 de la maquette.
         self.assertTrue(set(forms.values()) <= set(image.LEGAL_ORDER))
+
+    def test_grouping_matches_dictionary_labels(self):
+        dictionnaire = pd.read_excel(ROOT / "data/reference/FORME_JURIDIQUE.xlsx", dtype=str)
+        libelles = {int(code): libelle for code, libelle in zip(dictionnaire["CODE"], dictionnaire["LIBELLE"])}
+        self.assertEqual(sorted(libelles), list(range(13)))
+        self.assertIn("participation publique", libelles[0])
+        self.assertIn("(SA)", libelles[1])
+        self.assertIn("(SAS)", libelles[2])
+        self.assertIn("(SARL)", libelles[3])
+        self.assertIn("Autre forme juridique", libelles[declarations.CODE_FORME_AUTRE])
+        self.assertEqual(libelles[10], "Entreprise individuelle")
+        self.assertEqual(image.LEGAL_ORDER, ["Etablissement public", "Société Anonyme", "SARL", "Entreprise individuelle", "Autres"])
+
+    def test_codes_outside_dictionary_are_reported(self):
+        with duckdb.connect() as conn:
+            conn.execute((ROOT / "preparer_base_duckdb/create_required_duckdb_tables.sql").read_text(encoding="utf-8"))
+            for number, code in enumerate(["03", "3.0", "10", "13", "19", "19", None, " ", "SARL"]):
+                conn.execute("INSERT INTO entreprise (NCC, COD_FRM_JUR) VALUES (?, ?)", [f"E{number}", code])
+            self.assertEqual(declarations.formes_juridiques_hors_dictionnaire(conn), (0, []))  # dictionnaire non chargé
+            conn.executemany("INSERT INTO forme_juridique VALUES (?, ?)", [(str(c), f"forme {c}") for c in range(13)])
+            self.assertEqual(declarations.formes_juridiques_hors_dictionnaire(conn), (4, ["13", "19", "SARL"]))
+        message = declarations.messages_coherence_declarations(
+            [{"type": "forme_juridique", "libelle": "code de forme juridique absent du dictionnaire",
+              "entreprises": 1298, "codes": ["13", "19"]}])
+        self.assertEqual(message, ["1 298 entreprise(s) à vérifier : code de forme juridique absent du dictionnaire (13, 19). "
+                                   "Elles sont classées dans « Autre forme juridique » en attendant la correction de la base."])
 
 
 class EconomicTemplateLayoutTests(unittest.TestCase):

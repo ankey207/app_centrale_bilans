@@ -337,10 +337,10 @@ def expliquer_divergences():
         codes = sorted({"AI","AJ","AK","AL","AM","AN","BG","BH","BI","BJ","BK","BA","BB",
                         "AZ","AD","AP","AQ","BZ","BT","BU","XI","KX","VA","VB","VC","JG",
                         "JA","JB","JC","JD","JE","JF","HB"})
-        pivot = ", ".join(f"sum(net) FILTER (WHERE REF_LIG='{c}') AS \"{c}\"" for c in codes)
+        pivot = ", ".join(f"sum(net) FILTER (WHERE CODE='{c}') AS \"{c}\"" for c in codes)
         liste_codes = ",".join("'"+c+"'" for c in codes)
         print("Diagnostic : postes nécessaires", flush=True)
-        con.execute(f"CREATE TEMP TABLE audit_pivot AS SELECT GREF_REGCOM AS identifiant, {pivot} FROM ({definitions.LIGNES_ETATS}) WHERE REF_LIG IN ({liste_codes}) GROUP BY 1")
+        con.execute(f"CREATE TEMP TABLE audit_pivot AS SELECT NCC AS identifiant, {pivot} FROM ({definitions.LIGNES_ETATS}) WHERE CODE IN ({liste_codes}) GROUP BY 1")
         corpus = "audit_ind i JOIN audit_ent e USING(identifiant) LEFT JOIN audit_pivot p USING(identifiant)"
         bilans = {}
         print("Diagnostic : écarts du bilan", flush=True)
@@ -384,9 +384,9 @@ def expliquer_divergences():
             detail_composants = " + ".join("coalesce(("+definitions.num(c)+"),0)" for c in composants)
             effectifs[nom] = resultats(f"""
                 WITH x AS (
-                    SELECT GREF_REGCOM, sum({expr}) FILTER(WHERE COD_CAT='{total}') AS declare,
-                           sum({expr}) FILTER(WHERE COD_CAT IN ({liste})) AS reconstitue,
-                           sum({detail_composants}) FILTER(WHERE COD_CAT IN ({liste})) AS detail_composants
+                    SELECT NCC, sum({expr}) FILTER(WHERE CODE='{total}') AS declare,
+                           sum({expr}) FILTER(WHERE CODE IN ({liste})) AS reconstitue,
+                           sum({detail_composants}) FILTER(WHERE CODE IN ({liste})) AS detail_composants
                     FROM (SELECT DISTINCT * FROM {table}) GROUP BY 1
                 ) SELECT sum(x.declare) AS declare, sum(x.reconstitue) AS detail,
                     sum(coalesce(x.declare,0)-coalesce(x.reconstitue,0)) AS ecart,
@@ -394,7 +394,7 @@ def expliquer_divergences():
                     sum(detail_composants) AS detail_origines_sexes,
                     sum(coalesce(x.reconstitue,0)-coalesce(x.detail_composants,0)) AS ecart_detail_et_origines,
                     count(*) FILTER(WHERE abs(coalesce(x.reconstitue,0)-coalesce(x.detail_composants,0))>.01) AS entreprises_detail_origines_en_ecart
-                FROM x JOIN audit_ent e ON x.GREF_REGCOM=e.identifiant
+                FROM x JOIN audit_ent e ON x.NCC=e.identifiant
             """)[0]
         echantillon = resultats(f"SELECT sum(i.effectif_total) AS yo, sum(coalesce(i.effectif_interne,0)+coalesce(i.effectif_exterieur,0)) AS ye_plus_yl FROM {corpus}")[0]
         ca_negatifs = resultats("""SELECT count(*) FILTER(WHERE chiffre_affaires<0) AS entreprises_ca_negatif,

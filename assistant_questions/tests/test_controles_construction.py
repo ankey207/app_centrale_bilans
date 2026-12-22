@@ -27,7 +27,7 @@ class ControlesConstruction(unittest.TestCase):
     def test_montant_illisible_signale(self):
         chemin, con = self.base()
         postes(con, "a", "actif", AZ="non renseigné", BZ="1 234,50")  # nombre mal écrit : non corrigé, signalé
-        inserer(con, "effectif_interne_salaire", GREF_REGCOM="a", COD_CAT="YE", TOT_EFECT_INT="-")
+        inserer(con, "effectif_interne_salaire", NCC="a", CODE="YE", TOT_EFECT_INT="-")
         con.close()
         problemes = connaissances.controler_base(chemin)
         self.assertEqual(len(problemes), 2)
@@ -44,12 +44,12 @@ class ControlesConstruction(unittest.TestCase):
     def test_exercice_invalide_signale(self):
         chemin, con = self.base(entreprise_millesimee=True)
         postes(con, "a", "resultat", exercice="748365386", XB=1)
-        con.execute("UPDATE entreprise SET AN_EXO = '20x4'")
-        entreprise(con, "b", AN_EXO=None)  # fiche sans exercice : rattachée aux dépôts, ce n'est pas une anomalie
+        con.execute("UPDATE entreprise SET EXERCICE = '20x4'")
+        entreprise(con, "b", EXERCICE=None)  # fiche sans exercice : rattachée aux dépôts, ce n'est pas une anomalie
         con.close()
         problemes = connaissances.controler_base(chemin)
-        self.assertTrue(any(p.startswith("resultat.AN_EXO : 1 ligne(s) sans exercice valide") and "748365386" in p for p in problemes))
-        self.assertTrue(any(p.startswith("entreprise.AN_EXO : 1 ligne(s)") for p in problemes))
+        self.assertTrue(any(p.startswith("resultat.EXERCICE : 1 ligne(s) sans exercice valide") and "748365386" in p for p in problemes))
+        self.assertTrue(any(p.startswith("entreprise.EXERCICE : 1 ligne(s)") for p in problemes))
 
     def test_construction_interrompue_sans_toucher_au_stockage(self):
         chemin, con = self.base()
@@ -62,6 +62,28 @@ class ControlesConstruction(unittest.TestCase):
                 connaissances.construire()
         self.assertIn("Construction interrompue", str(arret.exception))
         self.assertEqual(stockage.read_bytes(), b"stockage existant")
+
+    def test_dictionnaire_des_formes_juridiques_absent_arrete_la_construction(self):
+        for vider in ("DELETE FROM forme_juridique", "DROP TABLE forme_juridique"):
+            with self.subTest(vider=vider):
+                chemin, con = self.base()
+                con.execute(vider)
+                con.close()
+                problemes = connaissances.controler_base(chemin)
+                self.assertEqual(len(problemes), 1)
+                self.assertTrue(problemes[0].startswith("forme_juridique : dictionnaire des formes juridiques absent ou vide"))
+
+    def test_memoire_des_formes_reprend_le_dictionnaire_de_la_base(self):
+        chemin, con = self.base()
+        con.close()
+        memoires = list(connaissances.MEMOIRES)
+        self.addCleanup(connaissances.MEMOIRES.__setitem__, slice(None), memoires)
+        connaissances.completer_memoire_formes(chemin)
+        texte = dict((m[0], m[2]) for m in connaissances.MEMOIRES)["kb.formes"]
+        self.assertNotIn(connaissances.DICTIONNAIRE_FORMES, texte)
+        self.assertIn("03 Société à Responsabilité Limitée (SARL)", texte)
+        self.assertIn("10 Entreprise individuelle", texte)
+        self.assertIn("12 Société civile", texte)
 
     def test_ca_negatif_signale_par_exercice(self):
         chemin, con = self.base()

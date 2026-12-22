@@ -15,6 +15,68 @@ BILAN_FUSIONS = {
     },
 }
 
+# Pays de contrôle (note 13) : à égalité de parts entre pays, le pays le plus proche de la Côte d'Ivoire
+# l'emporte, dans cet ordre ; tout autre code (99 Autres pays...) vient en dernier. Dans un continent, un pays
+# nommé passe avant le regroupement « Autres pays... », et la France avant les autres pays d'Europe.
+# À rang égal : montant des parts, puis premier actionnaire. Ghana et Liberia n'ont pas de code propre (21).
+PROXIMITE_PAYS = [
+    ("Côte d'Ivoire, capitaux privés", ("03",)),
+    ("Côte d'Ivoire, capitaux publics", ("00",)),
+    ("Pays voisins", ("02", "05", "16")),
+    ("Autres pays de l'UEMOA", ("01", "04", "06", "07", "08")),
+    ("Pays d'Afrique nommés", ("09", "10", "11", "12", "13", "14", "15", "20")),
+    ("Autres pays africains", ("21",)),
+    ("France", ("23",)),
+    ("Pays d'Europe nommés", ("22", "24", "25", "26", "27", "60")),
+    ("Autres pays européens hors UE", ("30",)),
+    ("Autres pays de l'Union européenne", ("39",)),
+    ("Pays d'Amérique nommés", ("40", "41", "43")),
+    ("Autres pays américains", ("49",)),
+    ("Pays d'Asie nommés", ("50", "51", "52", "53", "54", "55")),
+    ("Autres pays asiatiques", ("59",)),
+]
+
+
+def proximite_pays_sql(colonne: str = "COD_PAYS") -> str:
+    """Rang de proximité avec la Côte d'Ivoire (0 = le plus proche), pour départager une égalité de parts."""
+    branches = " ".join(f"WHEN {colonne} IN ({', '.join(repr(c) for c in codes)}) THEN {rang}"
+                        for rang, (_, codes) in enumerate(PROXIMITE_PAYS))
+    return f"CASE {branches} ELSE {len(PROXIMITE_PAYS)} END"
+
+
+# Formes juridiques (NOTE 36) : libellés dans la table de référence forme_juridique, chargée depuis
+# data/reference/FORME_JURIDIQUE.xlsx (codes 0 à 12). Le code déclaré est lu en entier ('03', '3' et '3.0' : 3).
+# Un code absent du dictionnaire (13, 15, 18, 19 dans la base 2024) est classé « Autre forme juridique »
+# en attendant la correction de la base, et signalé par inspecter_coherence_declarations.
+CODE_FORME_AUTRE = 9
+# Lignes fixes du tableau 1 des images économiques ; tout autre code, ou un code absent, va dans « Autres ».
+CATEGORIES_JURIDIQUES = {
+    0: "Etablissement public",      # SA à participation publique
+    1: "Société Anonyme",           # SA
+    2: "Société Anonyme",           # SAS
+    3: "SARL",
+    10: "Entreprise individuelle",
+}
+CATEGORIE_JURIDIQUE_AUTRES = "Autres"
+
+
+def code_forme_juridique_sql(colonne: str = "COD_FRM_JUR") -> str:
+    """Code de forme juridique déclaré, en entier ; NULL s'il est vide ou n'est pas un nombre entier."""
+    nombre = f"try_cast(trim(CAST({colonne} AS VARCHAR)) AS DOUBLE)"
+    return f"(CASE WHEN {nombre} = floor({nombre}) THEN CAST({nombre} AS INTEGER) END)"
+
+
+def categorie_juridique_sql(colonne: str = "COD_FRM_JUR") -> str:
+    """Ligne du tableau 1 des images économiques (CATEGORIES_JURIDIQUES), « Autres » sinon."""
+    code = code_forme_juridique_sql(colonne)
+    groupes: dict[str, list[int]] = {}
+    for valeur, categorie in CATEGORIES_JURIDIQUES.items():
+        groupes.setdefault(categorie, []).append(valeur)
+    branches = " ".join(f"WHEN {code} IN ({', '.join(map(str, codes))}) THEN '{categorie.replace(chr(39), chr(39) * 2)}'"
+                        for categorie, codes in groupes.items())
+    return f"(CASE {branches} ELSE '{CATEGORIE_JURIDIQUE_AUTRES}' END)"
+
+
 CODES_ACTIF = "AD AE AF AG AH AI AJ AK AL AM AN AP AQ AR AS AZ BA BB BG BH BI BJ BK BQ BR BS BT BU BZ GA GB GC GD GF GZ".split()
 CODES_PASSIF = "CA CB CD CE CF CG CH CJ CL CM CP DA DB DC DD DF DH DI DJ DK DM DN DP DQ DR DT DV DZ HA HB HC HD HZ".split()
 
@@ -56,16 +118,16 @@ def fusion_bilan_declare(valeurs: dict, cote: str) -> dict:
 
 def resultats_declares_sql() -> str:
     codes = ("XB","KA","KB","XI","KZC")
-    pivot = ", ".join(f"sum(montant) FILTER(WHERE REF_LIG='{c}') AS \"{c}\"" for c in codes)
+    pivot = ", ".join(f"sum(montant) FILTER(WHERE CODE='{c}') AS \"{c}\"" for c in codes)
     return f"""
         WITH lignes AS (
-            SELECT GREF_REGCOM, REF_LIG, {nombre_sql('MNT_NET_EXO')} AS montant
-            FROM (SELECT DISTINCT GREF_REGCOM,REF_LIG,MNT_NET_EXO,MNT_NET_EXO_PRE,CODE_NOTE,COD_SYST FROM resultat)
-        ), w AS (SELECT GREF_REGCOM, {pivot} FROM lignes GROUP BY 1)
-        SELECT e.GREF_REGCOM AS identifiant, e.COD_SECT_ACTI AS activite_code,
+            SELECT NCC, CODE, {nombre_sql('MNT_NET_EXO')} AS montant
+            FROM (SELECT DISTINCT NCC,CODE,MNT_NET_EXO,MNT_NET_EXO_PRE,CODE_NOTE,COD_SYST FROM resultat)
+        ), w AS (SELECT NCC, {pivot} FROM lignes GROUP BY 1)
+        SELECT e.NCC AS identifiant, e.COD_SECT_ACTI AS activite_code,
                e.CTROL_ENT AS controle, {resultat_net_sql()} AS resultat_net,
                {somme_observee_sql(('XB','KA','KB'))} AS chiffre_affaires
-        FROM entreprise e LEFT JOIN w ON e.GREF_REGCOM=w.GREF_REGCOM
+        FROM entreprise e LEFT JOIN w ON e.NCC=w.NCC
     """
 
 
@@ -76,23 +138,23 @@ def rentabilite_declaree_sql() -> str:
     moins charges en SMT. Total actif = BZ + GZ. Sans XD ni KX, l'EBE reste NULL.
     """
     codes = ("XD","VA","KX","JA","JB","JC","JD","JE","JF","BZ","GZ")
-    pivot = ", ".join(f"sum(montant) FILTER(WHERE REF_LIG='{c}') AS \"{c}\"" for c in codes)
+    pivot = ", ".join(f"sum(montant) FILTER(WHERE CODE='{c}') AS \"{c}\"" for c in codes)
     z = lambda c: f'coalesce(w."{c}", 0)'  # noqa: E731
     charges = " + ".join(z(c) for c in ("JA","JB","JC","JD","JE","JF"))
     return f"""
         WITH lignes AS (
-            SELECT GREF_REGCOM, REF_LIG, {nombre_sql('MNT_NET_EXO')} AS montant
-            FROM (SELECT DISTINCT REF_LIG,GREF_REGCOM,MNT_BRUT_EXO,MNT_AMORT_DEPR_EXO,MNT_NET_EXO,MNT_NET_EXO_PRE,CODE_NOTE,COD_SYST FROM actif)
+            SELECT NCC, CODE, {nombre_sql('MNT_NET_EXO')} AS montant
+            FROM (SELECT DISTINCT CODE,NCC,MNT_BRUT_EXO,MNT_AMORT_DEPR_EXO,MNT_NET_EXO,MNT_NET_EXO_PRE,CODE_NOTE,COD_SYST FROM actif)
             UNION ALL
-            SELECT GREF_REGCOM, REF_LIG, {nombre_sql('MNT_NET_EXO')} AS montant
-            FROM (SELECT DISTINCT GREF_REGCOM,REF_LIG,MNT_NET_EXO,MNT_NET_EXO_PRE,CODE_NOTE,COD_SYST FROM resultat)
-        ), w AS (SELECT GREF_REGCOM, {pivot} FROM lignes GROUP BY 1),
+            SELECT NCC, CODE, {nombre_sql('MNT_NET_EXO')} AS montant
+            FROM (SELECT DISTINCT NCC,CODE,MNT_NET_EXO,MNT_NET_EXO_PRE,CODE_NOTE,COD_SYST FROM resultat)
+        ), w AS (SELECT NCC, {pivot} FROM lignes GROUP BY 1),
         declares AS ({resultats_declares_sql()})
         SELECT d.identifiant, d.activite_code, d.chiffre_affaires, d.resultat_net,
                CASE WHEN w."XD" IS NOT NULL OR w."KX" IS NOT NULL
                     THEN {z('XD')} + {z('VA')} + {z('KX')} - ({charges}) END AS excedent_brut_exploitation,
                {bilan_declare_sql('BZ')} AS total_actif
-        FROM declares d LEFT JOIN w ON w.GREF_REGCOM=d.identifiant
+        FROM declares d LEFT JOIN w ON w.NCC=d.identifiant
     """
 
 
@@ -146,10 +208,10 @@ def inspecter_coherence_declarations(chemin: str) -> list[dict]:
             liste = ",".join("'"+c+"'" for c in enfants)
             nombre, sans_detail = connection.execute(f"""
                 WITH x AS (
-                    SELECT GREF_REGCOM, AN_EXO, sum({nombre_sql(colonne)}) FILTER(WHERE COD_CAT='{parent}') AS declare,
-                        sum({nombre_sql(colonne)}) FILTER(WHERE COD_CAT IN ({liste})) AS detail
+                    SELECT NCC, EXERCICE, sum({nombre_sql(colonne)}) FILTER(WHERE CODE='{parent}') AS declare,
+                        sum({nombre_sql(colonne)}) FILTER(WHERE CODE IN ({liste})) AS detail
                     FROM (SELECT DISTINCT * FROM {table})
-                    WHERE GREF_REGCOM IN (SELECT GREF_REGCOM FROM entreprise) GROUP BY 1, 2
+                    WHERE NCC IN (SELECT NCC FROM entreprise) GROUP BY 1, 2
                 ) SELECT count(*) FILTER(WHERE detail IS NOT NULL AND abs(declare-detail)>.01),
                          count(*) FILTER(WHERE detail IS NULL AND abs(declare)>.01)
                   FROM x WHERE declare IS NOT NULL
@@ -161,8 +223,8 @@ def inspecter_coherence_declarations(chemin: str) -> list[dict]:
         composants = " + ".join(f"coalesce(({nombre_sql(c)}),0)" for c in
                                   ("SAL_NAT_M","SAL_NAT_F","SAL_UEMOA_M","SAL_UEMOA_F","SAL_HORS_UEMOA_M","SAL_HORS_UEMOA_F"))
         nombre = connection.execute(f"""
-            SELECT count(*) FROM (SELECT DISTINCT GREF_REGCOM, AN_EXO FROM effectif_interne_salaire
-            WHERE GREF_REGCOM IN (SELECT GREF_REGCOM FROM entreprise)
+            SELECT count(*) FROM (SELECT DISTINCT NCC, EXERCICE FROM effectif_interne_salaire
+            WHERE NCC IN (SELECT NCC FROM entreprise)
               AND {nombre_sql('TOT_SAL')} IS NOT NULL
               AND abs(({nombre_sql('TOT_SAL')}) - ({composants}))>.01)
         """).fetchone()[0]
@@ -174,7 +236,7 @@ def inspecter_coherence_declarations(chemin: str) -> list[dict]:
             "BK":("BA","BB","BG"), "BT":("BQ","BR","BS"), "BZ":("AZ","BK","BT","BU"),
         }
         codes = sorted(set(relations) | {c for enfants in relations.values() for c in enfants})
-        pivot = ",".join(f"sum(montant) FILTER(WHERE REF_LIG='{c}') AS \"{c}\"" for c in codes)
+        pivot = ",".join(f"sum(montant) FILTER(WHERE CODE='{c}') AS \"{c}\"" for c in codes)
         conditions = []
         for parent, enfants in relations.items():
             detail = " + ".join(f'coalesce("{c}",0)' for c in enfants)
@@ -182,20 +244,46 @@ def inspecter_coherence_declarations(chemin: str) -> list[dict]:
             conditions.append(f'("{parent}" IS NOT NULL AND ({observe}) AND abs("{parent}"-({detail}))>.01)')
         nombre = connection.execute(f"""
             WITH lignes AS (
-                SELECT GREF_REGCOM,AN_EXO,REF_LIG,{nombre_sql('MNT_NET_EXO')} AS montant
-                FROM (SELECT DISTINCT GREF_REGCOM,AN_EXO,REF_LIG,MNT_NET_EXO,MNT_NET_EXO_PRE,CODE_NOTE,COD_SYST,MNT_BRUT_EXO,MNT_AMORT_DEPR_EXO FROM actif)
-            ), p AS (SELECT GREF_REGCOM,AN_EXO,{pivot} FROM lignes
-                      WHERE GREF_REGCOM IN (SELECT GREF_REGCOM FROM entreprise) GROUP BY 1, 2)
+                SELECT NCC,EXERCICE,CODE,{nombre_sql('MNT_NET_EXO')} AS montant
+                FROM (SELECT DISTINCT NCC,EXERCICE,CODE,MNT_NET_EXO,MNT_NET_EXO_PRE,CODE_NOTE,COD_SYST,MNT_BRUT_EXO,MNT_AMORT_DEPR_EXO FROM actif)
+            ), p AS (SELECT NCC,EXERCICE,{pivot} FROM lignes
+                      WHERE NCC IN (SELECT NCC FROM entreprise) GROUP BY 1, 2)
             SELECT count(*) FROM p WHERE {' OR '.join(conditions)}
         """).fetchone()[0]
         if nombre:
             alertes.append({"type":"bilan","libelle":"totaux et composants du bilan actif","entreprises":nombre})
+        nombre, codes = formes_juridiques_hors_dictionnaire(connection)
+        if nombre:
+            alertes.append({"type":"forme_juridique","libelle":"code de forme juridique absent du dictionnaire",
+                            "entreprises":nombre,"codes":codes})
     return alertes
+
+
+def formes_juridiques_hors_dictionnaire(connection) -> tuple[int, list[str]]:
+    """(lignes de la table entreprise, codes distincts) dont le code de forme juridique est renseigné mais absent
+    du dictionnaire. (0, []) si le dictionnaire n'est pas chargé : controler_base de l'assistant le signale."""
+    tables = {ligne[0] for ligne in connection.execute("SELECT table_name FROM information_schema.tables").fetchall()}
+    if "forme_juridique" not in tables or not connection.execute("SELECT count(*) FROM forme_juridique").fetchone()[0]:
+        return 0, []
+    declare = "trim(CAST(COD_FRM_JUR AS VARCHAR))"
+    nombre, codes = connection.execute(f"""
+        SELECT count(*), list(DISTINCT {declare} ORDER BY {declare})
+        FROM entreprise
+        WHERE coalesce({declare}, '') <> ''
+          AND coalesce({code_forme_juridique_sql()} NOT IN (SELECT try_cast(CODE AS INTEGER) FROM forme_juridique
+                                                            WHERE try_cast(CODE AS INTEGER) IS NOT NULL), true)
+    """).fetchone()
+    return nombre, codes or []
 
 
 def messages_coherence_declarations(alertes) -> list[str]:
     messages = []
     for alerte in alertes:
+        if alerte["type"] == "forme_juridique":
+            nombre = f"{alerte['entreprises']:,}".replace(",", " ")
+            messages.append(f"{nombre} entreprise(s) à vérifier : {alerte['libelle']} ({', '.join(alerte['codes'])}). "
+                            "Elles sont classées dans « Autre forme juridique » en attendant la correction de la base.")
+            continue
         message = f"{alerte['entreprises']:,} entreprise(s) à vérifier : {alerte['libelle']}. "
         if alerte.get("sans_detail"):
             message += f"Dont {alerte['sans_detail']:,} total(aux) non nul(s) sans ventilation exploitable. "
