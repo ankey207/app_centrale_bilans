@@ -266,7 +266,16 @@ def statistiques_ratios_duckdb(data_secteur:list):
     conn=duckdb.connect(":memory:")
     try:
         conn.execute("CREATE TEMP TABLE ratio_values(ratio_index INTEGER, valeur DOUBLE)")
-        conn.executemany("INSERT INTO ratio_values VALUES (?, ?)", rows)
+        if any(valeur != valeur for _, valeur in rows):
+            # L'insertion en bloc changerait un NaN en NULL et donc les statistiques : valeur par valeur.
+            conn.executemany("INSERT INTO ratio_values VALUES (?, ?)", rows)
+        else:
+            lot_ratios={
+                "ratio_index": np.array([ligne[0] for ligne in rows], dtype=np.int32),
+                "valeur": np.array([ligne[1] for ligne in rows], dtype=np.float64),
+            }
+            conn.register("lot_ratios", lot_ratios)
+            conn.execute("INSERT INTO ratio_values SELECT ratio_index, valeur FROM lot_ratios")
         resultats=conn.execute(
             """
             SELECT
@@ -2872,7 +2881,7 @@ def ratio(serveur_name:str,user:str,password:str,bd_name:str,code:str,fichier:xl
         personnel_ivoirien=[]
         n=0
         for script in scripts1:
-            resultats=Acces_sql.lancement_scripts_sql(serveur_name,user,password,bd_name,[script],replace=['code_division%',code_division+"%"])
+            resultats=Acces_sql.lancement_ratio_batch_sql(serveur_name,user,password,bd_name,script,"division",code_division)
             print(f"Nombre de sous requêtes terminés:{n+1}")
             # variables sous format liste
             code_variable+=[ligne[0] for ligne in resultats[0]]
@@ -2896,7 +2905,7 @@ def ratio(serveur_name:str,user:str,password:str,bd_name:str,code:str,fichier:xl
         personnel_ivoirien=[]
         n=0
         for script in scripts:
-            resultats=Acces_sql.lancement_scripts_sql(serveur_name,user,password,bd_name,[script],replace=['code_secteur',code_secteur])
+            resultats=Acces_sql.lancement_ratio_batch_sql(serveur_name,user,password,bd_name,script,"secteur",code_secteur)
             print(f"Nombre de sous requêtes terminés:{n+1}")
             # variables sous format liste
             code_variable+=[ligne[0] for ligne in resultats[0]]
@@ -3128,6 +3137,10 @@ def ratio(serveur_name:str,user:str,password:str,bd_name:str,code:str,fichier:xl
         for f in liste_des_fonctions:
             resultat_fonction=f()
             data_secteur.append(resultat_fonction) # resultat fonction est une liste de ratios calculés pour les entreprise du secteur 
+
+        # L'appelant regroupe les ratios de plusieurs activités et calcule lui-même les statistiques de l'ensemble.
+        if division_passant_par_secteur and not si_pour_division:
+            return data_secteur
 
         # Sauvegarde dans excel
         colonne=["E","F","G","H","I","J","K"]

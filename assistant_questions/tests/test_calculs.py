@@ -322,7 +322,7 @@ class PaysControle(unittest.TestCase):
         from test_centrale_calculs import PaysControleTest
         con = base_test()
         self.addCleanup(con.close)
-        for code in sorted({p for actionnaires, _ in PaysControleTest.CAS.values() for p, _, _ in actionnaires}):
+        for code in sorted({p for actionnaires, _ in PaysControleTest.CAS.values() for p, _, _ in actionnaires if p}):
             inserer(con, "pays", COD_PAYS=code, LIB_PAYS=f"Pays {code}")
         for ident, (actionnaires, attendu) in PaysControleTest.CAS.items():
             entreprise(con, ident)

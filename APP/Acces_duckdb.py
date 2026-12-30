@@ -130,6 +130,9 @@ def _prepare_query(query: str, replace: list | None = None) -> str:
     if "{{proximite_pays}}" in query:
         from declarations_comptables import proximite_pays_sql
         query = query.replace("{{proximite_pays}}", proximite_pays_sql())
+    if "{{lignes_actionnaires}}" in query:
+        from declarations_comptables import lignes_actionnaires_sql
+        query = query.replace("{{lignes_actionnaires}}", lignes_actionnaires_sql())
     if replace:
         search_value = "" if replace[0] is None else str(replace[0])
         replacement_value = "" if replace[1] is None else str(replace[1])
@@ -145,6 +148,7 @@ def _prepare_query(query: str, replace: list | None = None) -> str:
 
 def _prepare_ratio_batch_query(query: str) -> str:
     """Retire uniquement le filtre secteur/division des scripts ratio."""
+    requete_filtree = query
     replacements = (
         " and activites.COD_SECT_ACTI LIKE 'code_division%'",
         " and activites.COD_SECT_ACTI='code_secteur'",
@@ -153,6 +157,9 @@ def _prepare_ratio_batch_query(query: str) -> str:
     )
     for pattern in replacements:
         query = query.replace(pattern, "")
+    if query == requete_filtree:
+        # Sans filtre reconnu, le lot serait limité au code fictif du script, donc vide.
+        raise ValueError("Filtre d'unité introuvable dans le script de ratios.")
     return _prepare_query(query)
 
 
@@ -170,7 +177,11 @@ def lancement_ratio_batch_sql(
     mode: str,
     code: str,
 ):
-    """Execute un script ratio en lot puis filtre en memoire par division/secteur."""
+    """Execute un script ratio une seule fois pour toutes les unites, puis lit celle demandee.
+
+    Les versions _division et _secteur d'un script ne different que par leur filtre (verifie par les tests) :
+    elles partagent la meme table temporaire, triee par activite, le temps de la production.
+    """
     session = _current_session()
     if session is None:
         if mode == "division":
@@ -203,11 +214,18 @@ def lancement_ratio_batch_sql(
 
     print(f"Lancement de la requete DuckDB: {fichier_script}")
     if cache_key not in session.ratio_tables:
-        req = _prepare_ratio_batch_query(_read_sql_script(script_path))
+        req = _prepare_ratio_batch_query(_read_sql_script(script_path)).rstrip().rstrip(";")
         table_hash = hashlib.md5("|".join(cache_key[:2]).encode("utf-8")).hexdigest()[:16]
         table_name = f"tmp_ratio_{table_hash}"
         try:
-            connection.execute(f"CREATE TEMP TABLE {table_name} AS {req}")
+            connection.execute(
+                f"""
+                CREATE TEMP TABLE {table_name} AS
+                SELECT *, upper(split_part(CAST(secteur AS VARCHAR), ':', 1)) AS code_unite
+                FROM ({req}) AS lot
+                ORDER BY code_unite, code_entreprise, variable
+                """
+            )
             session.ratio_tables[cache_key] = table_name
         except Exception as err:
             print(f"La requete a echoue: {fichier_script}")
@@ -216,28 +234,16 @@ def lancement_ratio_batch_sql(
 
     table_name = session.ratio_tables[cache_key]
     code_normalise = str(code).strip().upper()
-    if mode == "division":
-        resultat_req = list(
-            connection.execute(
-                f"""
-                SELECT *
-                FROM {table_name}
-                WHERE upper(split_part(CAST(secteur AS VARCHAR), ':', 1)) LIKE ?
-                """,
-                [f"{code_normalise}%"],
-            ).fetchall()
-        )
-    else:
-        resultat_req = list(
-            connection.execute(
-                f"""
-                SELECT *
-                FROM {table_name}
-                WHERE upper(split_part(CAST(secteur AS VARCHAR), ':', 1)) = ?
-                """,
-                [code_normalise],
-            ).fetchall()
-        )
+    condition, valeur = ("LIKE", f"{code_normalise}%") if mode == "division" else ("=", code_normalise)
+    resultat_req = connection.execute(
+        f"""
+        SELECT * EXCLUDE (code_unite)
+        FROM {table_name}
+        WHERE code_unite {condition} ?
+        ORDER BY code_unite, code_entreprise, variable
+        """,
+        [valeur],
+    ).fetchall()
     print("Succes de la requete")
     return [resultat_req]
 

@@ -44,6 +44,40 @@ def proximite_pays_sql(colonne: str = "COD_PAYS") -> str:
     return f"CASE {branches} ELSE {len(PROXIMITE_PAYS)} END"
 
 
+# Lignes de la note 13 qui ne sont pas des actionnaires.
+LIGNES_NON_ACTIONNAIRES = ("TOTAL", "APPORTEURS, CAPITAL NON APPELE")
+
+
+def lignes_actionnaires_sql(exercice: str | None = None) -> str:
+    """Actionnaires de la note 13 retenus pour le pays de contrôle : NCC, [exercice,] COD_PAYS, nbre_part, montant, rang_ligne.
+
+    Seules comptent les lignes dont le pays est dans la table pays et dont le nombre de parts est renseigné. Exception :
+    si aucun actionnaire de l'entreprise n'a de nombre de parts et que tous ont le même pays (connu), leurs lignes sont
+    retenues avec 0 part, et ce pays est attribué. Sans parts et avec plusieurs pays, aucun pays n'est retenu.
+    `exercice` : expression de l'exercice (assistant, base de plusieurs exercices) ; None pour la centrale.
+    """
+    cle = "NCC, exercice" if exercice else "NCC"
+    exclus = ", ".join("'" + ligne.replace("'", "''") + "'" for ligne in LIGNES_NON_ACTIONNAIRES)
+    return f"""
+        SELECT {cle}, COD_PAYS, coalesce(parts_lues, 0) AS nbre_part, montant, rang_ligne
+        FROM (
+            SELECT note.NCC{f", {exercice} AS exercice" if exercice else ""}, note.COD_PAYS,
+                   try_cast(note.NBRE_PART AS DOUBLE) AS parts_lues,
+                   coalesce(try_cast(note.MNT_TOT_PART AS DOUBLE), 0) AS montant,
+                   try_cast(note.CODE AS DOUBLE) AS rang_ligne,
+                   coalesce(note.COD_PAYS IN (SELECT COD_PAYS FROM pays), false) AS pays_connu
+            FROM (SELECT DISTINCT CODE, NCC{", EXERCICE" if exercice else ""}, ACTIONNAIRE, COD_PAYS, NBRE_PART, MNT_TOT_PART
+                  FROM note_13) AS note
+            WHERE upper(trim(coalesce(note.ACTIONNAIRE, ''))) NOT IN ({exclus})
+        ) AS actionnaires_declares
+        WINDOW entreprise AS (PARTITION BY {cle})
+        QUALIFY pays_connu AND (parts_lues IS NOT NULL OR (
+            count(parts_lues) OVER entreprise = 0
+            AND bool_and(pays_connu) OVER entreprise
+            AND min(COD_PAYS) OVER entreprise = max(COD_PAYS) OVER entreprise))
+    """
+
+
 # Formes juridiques (NOTE 36) : libellés dans la table de référence forme_juridique, chargée depuis
 # data/reference/FORME_JURIDIQUE.xlsx (codes 0 à 12). Le code déclaré est lu en entier ('03', '3' et '3.0' : 3).
 # Un code absent du dictionnaire (13, 15, 18, 19 dans la base 2024) est classé « Autre forme juridique »

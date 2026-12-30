@@ -351,6 +351,72 @@ class NombresEntreprisesTest(unittest.TestCase):
         self.assertEqual(moteur.repartition_systeme_comptable(nombres, ["Z999999"]), [0, 0, 0])
 
 
+class ProductionRatiosEnLotTest(unittest.TestCase):
+    """Ratios : une seule exécution SQL pour toutes les unités, sans changer les valeurs lues."""
+
+    setUp = CalculsTest.setUp
+    enterprise = CalculsTest.enterprise
+    SCRIPTS = ["actif", "amortissement", "conso_inter", "frais", "passif", "provision", "resultat", "YA", "YO", "YH", "tft"]
+
+    def test_scripts_division_et_secteur_identiques_hors_filtre(self):
+        for script in self.SCRIPTS:
+            with self.subTest(script=script):
+                requetes = [" ".join(Acces_duckdb._prepare_ratio_batch_query(
+                    Acces_duckdb._read_sql_script(ROOT / f"APP/sql/ratio_{script}_{mode}.sql")).lower().split())
+                    for mode in ("division", "secteur")]
+                self.assertEqual(*requetes)
+                self.assertNotIn("code_secteur", requetes[0])
+                self.assertNotIn("code_division", requetes[0])
+
+    def test_script_sans_filtre_reconnu_refuse(self):
+        with self.assertRaises(ValueError):
+            Acces_duckdb._prepare_ratio_batch_query("select 1")
+
+    def test_lecture_par_lot_identique_aux_requetes_par_unite(self):
+        with duckdb.connect(self.database) as conn:
+            conn.execute("INSERT INTO activites VALUES ('B02020202', 'Autre classe', 'B020202')")
+            conn.execute("INSERT INTO secteur_activite VALUES ('B020202', 'Autre activité', 'B0202')")
+            conn.execute("INSERT INTO sous_division_activite VALUES ('B0202', 'Autre groupe', 'B02')")
+            conn.execute("INSERT INTO entreprise (NCC, COD_CLS_ACTI, COD_SECT_ACTI, COD_DIV_ACTI, SYS_PRAT) "
+                         "VALUES ('E2', 'B02020202', 'B020202', 'B02', 'NORMAL')")
+            for rang, code in enumerate(("E1", "E2"), start=1):
+                conn.execute("INSERT INTO actif (NCC, CODE, MNT_NET_EXO) VALUES (?, 'AZ', ?), (?, 'BZ', ?)",
+                             [code, str(200 * rang), code, str(1000 * rang)])
+                conn.execute("INSERT INTO passif (NCC, CODE, MNT_NET_EXO) VALUES (?, 'CA', ?)", [code, str(500 * rang)])
+                conn.execute("INSERT INTO resultat (NCC, CODE, MNT_NET_EXO) VALUES (?, 'XB', ?)", [code, str(1180 * rang)])
+                conn.execute("INSERT INTO tft (NCC, CODE, MNT_EXO) VALUES (?, 'FN', ?)", [code, str(-10 * rang)])
+        lignes_lues = 0
+        with contextlib.redirect_stdout(io.StringIO()), Acces_duckdb.session_sql() as session:
+            for script in self.SCRIPTS:
+                for mode, codes, fictif in (("division", ("A01", "B02", "Z99"), "code_division%"),
+                                            ("secteur", ("A010101", "B020202", "Z999999"), "code_secteur")):
+                    for code in codes:
+                        fichier = f"ratio_{script}_{mode}.sql"
+                        lot = Acces_duckdb.lancement_ratio_batch_sql(self.database, "", "", self.database, fichier, mode, code)[0]
+                        unite = Acces_duckdb.lancement_scripts_sql(
+                            self.database, "", "", self.database, [fichier],
+                            replace=[fictif, code + ("%" if mode == "division" else "")])[0]
+                        with self.subTest(fichier=fichier, code=code):
+                            self.assertEqual(sorted(lot, key=repr), sorted(unite, key=repr))
+                        lignes_lues += len(lot)
+            self.assertEqual(len(session.ratio_tables), len(self.SCRIPTS))  # une table par script, toutes unités confondues
+        self.assertGreater(lignes_lues, 0)
+
+    def test_statistiques_sur_l_ensemble_seulement_et_nan_signale(self):
+        colonnes = moteur.statistiques_ratios_duckdb([[1.0, 2.0, 3.0, 4.0, "N/A"], []])
+        self.assertEqual([c[0] for c in colonnes[:6]], [2.5, 1.0, 1.75, 2.5, 3.25, 4.0])
+        self.assertAlmostEqual(colonnes[6][0], 1.25 ** 0.5)
+        self.assertEqual({c[1] for c in colonnes}, {"N/A"})
+        with self.assertRaises(duckdb.OutOfRangeException):  # un NaN est signalé, jamais ignoré comme une valeur absente
+            moteur.statistiques_ratios_duckdb([[float("nan"), 1.0]])
+        with contextlib.redirect_stdout(io.StringIO()), Acces_duckdb.session_sql(), \
+                patch.object(moteur, "statistiques_ratios_duckdb") as statistiques:
+            with duckdb.connect(self.database) as conn:
+                conn.execute("INSERT INTO resultat (NCC, CODE, MNT_NET_EXO) VALUES ('E1', 'XB', '10')")
+            self.assertIsNotNone(moteur.ratio(self.database, "", "", self.database, "A010101", None, division_passant_par_secteur=True))
+        statistiques.assert_not_called()
+
+
 class PaysControleTest(unittest.TestCase):
     """Pays de contrôle des feuilles ControleFinancier : égalités de parts départagées par la proximité."""
 
@@ -358,7 +424,8 @@ class PaysControleTest(unittest.TestCase):
     enterprise = CalculsTest.enterprise
     run_function = CalculsTest.run_function
 
-    # entreprise : (actionnaires [(pays, parts, montant)], pays attendu) ; capitaux distincts pour lire chaque décision.
+    # entreprise : (actionnaires [(pays, parts, montant)], pays attendu, None = aucun pays) ; capitaux en puissances
+    # de 2, distincts et exacts en double, pour lire chaque décision dans les totaux par pays.
     CAS = {
         "E1": ([("00", 50, 0), ("03", 50, 0)], "03"),          # capitaux privés avant capitaux publics
         "E2": ([("53", 50, 0), ("27", 50, 0)], "27"),          # Benelux face à Liban-Syrie
@@ -373,22 +440,28 @@ class PaysControleTest(unittest.TestCase):
         "E11": ([("39", 3, 0), ("30", 3, 0)], "30"),           # Autres européens hors UE devant Autres pays de l'UE
         "E12": ([("21", 4, 0), ("20", 4, 0)], "20"),           # Afrique du Sud devant Autres pays africains
         "E13": ([("59", 6, 0), ("52", 6, 0)], "52"),           # Inde devant Autres pays asiatiques
+        "E14": ([("23", None, 5), ("23", None, 0)], "23"),     # parts non renseignées, un seul pays : ce pays
+        "E15": ([("23", None, 0), ("03", None, 9)], None),     # parts non renseignées, plusieurs pays : aucun pays
+        "E16": ([("23", None, 0), (None, None, 0)], None),     # parts non renseignées, un pays inconnu : aucun pays
+        "E17": ([("23", 10, 0), ("03", None, 0)], "23"),       # parts sur une partie des lignes : ces lignes décident
     }
 
     def test_pays_retenu_selon_la_proximite_avec_la_cote_d_ivoire(self):
-        codes = sorted({pays for actionnaires, _ in self.CAS.values() for pays, _, _ in actionnaires})
+        codes = sorted({pays for actionnaires, _ in self.CAS.values() for pays, _, _ in actionnaires if pays})
         attendu = {}
         with duckdb.connect(self.database) as conn:
             conn.executemany("INSERT INTO pays (COD_PAYS, LIB_PAYS) VALUES (?, ?)", [(c, f"Pays {c}") for c in codes])
             for rang, (code, (actionnaires, pays)) in enumerate(self.CAS.items()):
                 if code != "E1":
                     self.enterprise(conn, code)
-                capital = 10 ** rang
+                capital = 2 ** rang
                 conn.execute("INSERT INTO passif (NCC, CODE, MNT_NET_EXO) VALUES (?, 'CA', ?)", [code, str(capital)])
                 for ligne, (cod_pays, parts, montant) in enumerate(actionnaires, start=1):
                     conn.execute("INSERT INTO note_13 (NCC, CODE, ACTIONNAIRE, COD_PAYS, NBRE_PART, MNT_TOT_PART) "
-                                 "VALUES (?, ?, ?, ?, ?, ?)", [code, str(ligne), f"Actionnaire {ligne}", cod_pays, str(parts), str(montant)])
-                attendu[pays] = attendu.get(pays, 0) + capital
+                                 "VALUES (?, ?, ?, ?, ?, ?)", [code, str(ligne), f"Actionnaire {ligne}", cod_pays,
+                                                                 None if parts is None else str(parts), str(montant)])
+                if pays:
+                    attendu[pays] = attendu.get(pays, 0) + capital
         with contextlib.redirect_stdout(io.StringIO()):
             capitaux, nombres = Acces_duckdb.lancement_scripts_sql(
                 self.database, "", "", self.database, ["code_controlefinance1.sql", "code_controlefinance2.sql"])

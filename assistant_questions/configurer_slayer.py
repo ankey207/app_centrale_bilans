@@ -31,6 +31,7 @@ import referentiel as ref
 
 sys.path.insert(0, str(config.PROJET))
 from APP.declarations_comptables import (resultat_net_sql, bilan_declare_sql, proximite_pays_sql, CODE_FORME_AUTRE,
+                                         lignes_actionnaires_sql,
                                          categorie_juridique_sql, code_forme_juridique_sql,
                                          formes_juridiques_hors_dictionnaire)
 
@@ -440,13 +441,7 @@ def modele_indicateurs() -> SlayerModel:
                sum(coalesce({num('EFECT_NAT_F_EXT')}, 0) + coalesce({num('EFECT_UEMOA_F_EXT')}, 0) + coalesce({num('EFECT_HORS_UEMOA_F_EXT')}, 0)) FILTER (WHERE CODE = 'YO') AS femmes
         FROM (SELECT DISTINCT * FROM effectif_externe_facture) GROUP BY 1, 2
     ),
-    actionnaires AS (
-        SELECT NCC, {EX} AS exercice, COD_PAYS, try_cast(NBRE_PART AS double) AS nbre_part,
-               coalesce(try_cast(MNT_TOT_PART AS double), 0) AS montant, try_cast(CODE AS double) AS rang_ligne
-        FROM (SELECT DISTINCT CODE, NCC, EXERCICE, ACTIONNAIRE, COD_PAYS, NBRE_PART, MNT_TOT_PART FROM note_13)
-        WHERE COD_PAYS IN (SELECT COD_PAYS FROM pays)
-          AND upper(trim(coalesce(ACTIONNAIRE, ''))) NOT IN ('TOTAL', 'APPORTEURS, CAPITAL NON APPELE')
-          AND try_cast(NBRE_PART AS double) IS NOT NULL
+    actionnaires AS ({lignes_actionnaires_sql(EX)}
     ),
     classes_actionnaires AS (
         SELECT *, row_number() OVER (PARTITION BY NCC, exercice ORDER BY nbre_part DESC, rang_ligne ASC NULLS LAST, COD_PAYS) AS rang_actionnaire
@@ -1235,7 +1230,8 @@ MEMOIRES = [
      "puis capitaux publics (00), pays voisins (Burkina Faso, Mali, Guinée), autres pays de l'UEMOA, autres pays d'Afrique, "
      "Europe (la France d'abord), Amérique, Asie, autres ; dans un continent, un pays nommé passe avant le regroupement "
      "« Autres pays... » (Autres européens hors UE avant Autres pays de l'UE) ; à rang égal, le montant des parts, "
-     "puis le premier actionnaire. "
+     "puis le premier actionnaire. Si aucun actionnaire n'a de nombre de parts et que tous ont le même pays, ce pays est "
+     "retenu ; sans parts et avec plusieurs pays, aucun pays de contrôle. "
      "Les tableaux « Contrôle financier » attribuent tout le capital (CA + HA) de l'entreprise à ce pays, regroupé par zone_controle. "
      "Codes Côte d'Ivoire : 00 capitaux publics, 03 capitaux privés.",
      ["entreprises.type_controle", "indicateurs_entreprises.pays_controle", "indicateurs_entreprises.zone_controle", "actionnaires.pays"]),
