@@ -234,13 +234,21 @@ class ImagesEconomiques(unittest.TestCase):
             with self.subTest(code=code):
                 self.assertEqual(ligne_entreprise(self.con, f"e{numero}")["categorie_juridique"], categorie)
 
-    def test_taille_selon_le_chiffre_d_affaires(self):
-        for ident, ca, taille in [("ge", 1_000_000_000, "Grandes Entreprises"), ("pme", 30_000_000, "P.M.E."),
-                                  ("pe", 29_999_999, "Petites Entreprises"), ("sans_ca", None, "Petites Entreprises")]:
+    def test_taille_selon_le_chiffre_d_affaires_ou_l_emploi(self):
+        for numero, (ca, emploi, taille) in enumerate([
+            (0, 0, "Micro-entreprises"), (30_000_000, 10, "Micro-entreprises"),
+            (30_000_001, 0, "Petites Entreprises"), (0, 11, "Petites Entreprises"), (150_000_000, 50, "Petites Entreprises"),
+            (150_000_001, 0, "Moyennes Entreprises"), (0, 51, "Moyennes Entreprises"), (1_000_000_000, 199, "Moyennes Entreprises"),
+            (1_000_000_001, 0, "Grandes Entreprises"), (0, 200, "Grandes Entreprises"),
+            (None, None, "Micro-entreprises"),
+        ]):
+            ident = f"t{numero}"
             entreprise(self.con, ident)
             if ca is not None:
                 postes(self.con, ident, "resultat", XB=ca)
-            with self.subTest(entreprise=ident):
+                self.con.execute("INSERT INTO effectif_externe_facture (NCC, EXERCICE, CODE, TOT_EFECT_EXT) VALUES (?, '2024', 'YO', ?)",
+                                 [ident, str(emploi)])
+            with self.subTest(ca=ca, emploi=emploi):
                 self.assertEqual(indicateurs(self.con, ident)["taille_entreprise"], taille)
 
     def test_repartition_va_en_montants_positifs(self):
@@ -322,13 +330,13 @@ class PaysControle(unittest.TestCase):
         from test_centrale_calculs import PaysControleTest
         con = base_test()
         self.addCleanup(con.close)
-        for code in sorted({p for actionnaires, _ in PaysControleTest.CAS.values() for p, _, _ in actionnaires if p}):
+        for code in sorted({p for actionnaires, _ in PaysControleTest.CAS.values() for p, *_ in actionnaires if p}):
             inserer(con, "pays", COD_PAYS=code, LIB_PAYS=f"Pays {code}")
         for ident, (actionnaires, attendu) in PaysControleTest.CAS.items():
             entreprise(con, ident)
             postes(con, ident, "passif", CA=1000)
-            for ligne, (pays, parts, montant) in enumerate(actionnaires, start=1):
-                inserer(con, "note_13", NCC=ident, CODE=ligne, ACTIONNAIRE=f"Actionnaire {ligne}",
+            for ligne, (pays, parts, montant, *nom) in enumerate(actionnaires, start=1):
+                inserer(con, "note_13", NCC=ident, CODE=ligne, ACTIONNAIRE=nom[0] if nom else f"Actionnaire {ligne}",
                         COD_PAYS=pays, NBRE_PART=parts, MNT_TOT_PART=montant, EXERCICE="2024")
             with self.subTest(entreprise=ident):
                 self.assertEqual(indicateurs(con, ident)["pays_controle_code"], attendu)

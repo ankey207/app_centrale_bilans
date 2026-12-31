@@ -98,7 +98,14 @@ La maquette image économique doit contenir les feuilles `Analyse`,
 `EffectifSalaire`, `BilanTFT`, `Ratio (2)`, `ClassementVA` et `ClassementCA`.
 Les feuilles `ClassementSalaire` et `ClassementRNet` ne sont plus utilisées.
 Les zones d'impression des classements sont ajustées à toutes les entreprises
-produites, avec les montants du CA inclus en colonne F.
+produites, avec les montants du CA inclus en colonne F. Les entreprises à
+égalité y sont départagées par raison sociale, puis par NCC : l'ordre est le même
+à chaque production.
+
+Les images économiques sont produites en deux temps : les tableaux de toutes les
+unités sont calculés en une seule passe (le compteur reste alors à zéro), puis les
+classeurs sont remplis en parallèle, par quatre processus au plus
+(`PROCESSUS_MAX` dans `APP/module_image_economique.py`).
 
 Les bases chargées sont consultées en **lecture seule**. La production travaille
 sur une copie de la maquette ; le fichier original reste intact. Les imports
@@ -139,7 +146,7 @@ de population retenues pour l'application :
 
 | Indicateur | Règle appliquée |
 | --- | --- |
-| Taille des entreprises | CA seul : PE si CA < 30 millions FCFA ; PME de 30 millions inclus à 1 milliard exclu ; GE à partir de 1 milliard |
+| Taille des entreprises | Première condition remplie, selon le CA ou l'emploi (effectif total YO), absents comptés 0 : grande si CA > 1 milliard FCFA ou emploi >= 200 ; moyenne si CA > 150 millions ou emploi > 50 ; petite si CA > 30 millions ou emploi > 10 ; micro-entreprise sinon. Les PME réunissent moyennes, petites et micro |
 | Rentabilité du capital | Dénominateur `CA + HA`, sans déduire les charges d'amortissement ou de provision du capital |
 | Indépendance financière | `(CP + HA + HB) / (DF + HA + HB + HC)`, en % ; HB représente le résultat SMT |
 | Endettement global | `(DD + DP + HC + HD) / (DZ + HZ)`, en % ; HC inclut les emprunts SMT |
@@ -331,9 +338,10 @@ valider la justesse de ses résultats.
 
 - L'application est utilisée par une seule personne à la fois. Pendant une
   production, attendre sa fin avant de changer les paramètres ou de naviguer.
-- L'ajustement des tableaux `Analyse` reste actif dans
-  `adjust_analyse_tables` : les écarts avec les totaux de la centrale source sont
-  affectés à Abidjan pour la géographie et aux grandes entreprises pour la taille.
-  Cette règle est conservée en attente d'une validation métier.
-- L'écriture automatique des compteurs NORMAL/SMT dans les maquettes
-  d'activités, groupes et divisions reste désactivée dans le moteur.
+- Images économiques, tableaux 2 et 3 de la feuille `Analyse` : la ligne TOTAL
+  reprend le total de la centrale. S'il diffère de la somme des entreprises, l'écart
+  n'est attribué à aucune ligne ; une alerte de l'interface donne l'unité et les
+  montants (aucun cas sur la base 2024).
+- Les compteurs d'entreprises (total, NORMAL, SMT) sont écrits à droite de leurs
+  libellés. Les TFT (synthèse, activités, groupes, divisions) ne concernent que le
+  système normal : les SMT n'y sont ni affichées ni comptées dans le total.

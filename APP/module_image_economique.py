@@ -1,12 +1,20 @@
 # -*- coding: utf-8 -*-
 from __future__ import annotations
 
+import json
 import os
+import pickle
+import queue
 import re
 import shutil
+import subprocess
+import sys
 import tempfile
+import threading
+import traceback
 import zipfile
-from contextlib import ExitStack
+from contextlib import redirect_stdout
+from copy import copy
 from pathlib import Path
 from zipfile import BadZipFile
 
@@ -23,13 +31,22 @@ from declarations_comptables import CATEGORIE_JURIDIQUE_AUTRES, CATEGORIES_JURID
 
 
 APP_DIR = Path(__file__).resolve().parent
+# Remplissage des classeurs en parallèle : au plus 4 processus, chacun avec au moins 2 images.
+PROCESSUS_MAX = 4
+# Début des lignes du journal reprises en avertissement dans l'interface (écarts de la feuille Analyse).
+PREFIXE_ALERTE = "ALERTE écart avec la centrale :"
+ALERTES_MAX = 20
 DEFAULT_CIAP_PATH = APP_DIR / "CIAP_demantele.xlsx"
 
 # Lignes du tableau 1 de la maquette, dans l'ordre : Etablissement public, Société Anonyme, SARL,
 # Entreprise individuelle, Autres (regroupement des codes : declarations_comptables.CATEGORIES_JURIDIQUES).
 LEGAL_ORDER = [*dict.fromkeys(CATEGORIES_JURIDIQUES.values()), CATEGORIE_JURIDIQUE_AUTRES]
-SIZE_LABELS = ["Grandes Entreprises", "Petites Entreprises", "P.M.E."]
-SIZE_CODE_TO_LABEL = {"GE": "Grandes Entreprises", "PE": "Petites Entreprises", "PME": "P.M.E."}
+# Tailles dans l'ordre des lignes du tableau 3 de la maquette (49 à 52) ; les trois dernières forment les PME.
+SIZE_CODE_TO_LABEL = {"GE": "Grandes Entreprises", "ME": "Moyennes Entreprises", "PE": "Petites Entreprises", "Micro": "Micro-entreprises"}
+SIZE_LABELS = list(SIZE_CODE_TO_LABEL.values())
+SIZE_CODES_PME = ["ME", "PE", "Micro"]
+# Colonnes du tableau 1 de la maquette : la micro-entreprise y précède la petite et la moyenne.
+LEGAL_COLUMNS = {"Grandes Entreprises": "C", "Micro-entreprises": "E", "Petites Entreprises": "G", "Moyennes Entreprises": "H", "Total": "I"}
 TOP_CITY_COUNT = 13
 MISSING_CITY_VALUES = {"", "NAN", "NONE", "NULL", "-", "0"}
 CITY_ALIASES = {
@@ -296,6 +313,7 @@ def load_enterprises_from_duckdb(database_path: str, niveau: str) -> pd.DataFram
         )
         SELECT
             CAST({unit_expr} AS VARCHAR) AS Division,
+            CAST(e.NCC AS VARCHAR) AS NCC,
             CAST(e.COD_SECT_ACTI AS VARCHAR) AS COD_SECT_ACTI,
             COALESCE(NULLIF(TRIM(CAST(e.RAISON_SOCIALE AS VARCHAR)), ''), CAST(e.NCC AS VARCHAR)) AS RAISON_SOCIALE,
             COALESCE(NULLIF(TRIM(CAST(e.SIGLE_ENT AS VARCHAR)), ''), COALESCE(NULLIF(TRIM(CAST(e.RAISON_SOCIALE AS VARCHAR)), ''), CAST(e.NCC AS VARCHAR))) AS SIGLE_ENT,
@@ -314,6 +332,8 @@ def load_enterprises_from_duckdb(database_path: str, niveau: str) -> pd.DataFram
         LEFT JOIN effectifs ef ON e.NCC = ef.NCC
         WHERE {unit_expr} IS NOT NULL
           AND e.COD_SECT_ACTI <> '{CODE_ACTIVITE_NON_RENSEIGNEE}'
+        -- Les classements (tris stables) départagent les ex æquo par cet ordre : raison sociale, puis NCC.
+        ORDER BY 4, 2
     """
     with duckdb.connect(database_path, read_only=True) as conn:
         preparer_population(conn)
@@ -327,12 +347,16 @@ def load_enterprises_from_duckdb(database_path: str, niveau: str) -> pd.DataFram
 
 
 def classify_size(row) -> str:
+    """Première taille dont le chiffre d'affaires ou l'emploi (effectif total YO) atteint le seuil."""
     ca = zero_if_missing(row.get("Chiffre_Affaire", 0))
-    if ca >= 1_000_000_000:
+    emploi = zero_if_missing(row.get("Effectif", 0))
+    if ca > 1_000_000_000 or emploi >= 200:
         return "Grandes Entreprises"
-    if ca < 30_000_000:
+    if ca > 150_000_000 or emploi > 50:
+        return "Moyennes Entreprises"
+    if ca > 30_000_000 or emploi > 10:
         return "Petites Entreprises"
-    return "P.M.E."
+    return "Micro-entreprises"
 
 
 def build_legal_table(entd):
@@ -343,9 +367,7 @@ def build_legal_table(entd):
     size_counts = entd["Taille_Entreprise"].value_counts()
     total_row = pd.DataFrame([{
         "Code_Juridique": "Total",
-        "Grandes Entreprises": int(size_counts.get("Grandes Entreprises", 0)),
-        "Petites Entreprises": int(size_counts.get("Petites Entreprises", 0)),
-        "P.M.E.": int(size_counts.get("P.M.E.", 0)),
+        **{label: int(size_counts.get(label, 0)) for label in SIZE_LABELS},
         "Total": int(len(entd)),
     }])
     return pd.concat([table, total_row], ignore_index=True)
@@ -398,8 +420,7 @@ def build_size_table(entd):
     })
     size = size.reindex(SIZE_LABELS, fill_value=0)
     rows = []
-    for code in ("GE", "PE", "PME"):
-        label = SIZE_CODE_TO_LABEL[code]
+    for code, label in SIZE_CODE_TO_LABEL.items():
         current = size.loc[label]
         rows.append({
             "Taille": code,
@@ -420,36 +441,47 @@ def build_size_table(entd):
     return pd.DataFrame(rows)
 
 
-def adjust_analyse_tables(geo_table, size_table, source_totals):
+def appliquer_totaux_centrale(geo_table, size_table, source_totals):
+    """Lignes TOTAL des tableaux 2 et 3 : totaux de la centrale. Renvoie aussi les écarts avec la somme des entreprises.
+
+    Un écart n'est attribué à aucune localité ni à aucune taille : il est signalé (voir ``alerte_ecarts``).
+    """
     geo_table = geo_table.copy()
     size_table = size_table.copy()
+    ecarts = []
     indicateurs = [
-        ("effectif", "Effectif Salarié", "Effectif Salarié"),
-        ("ca", "CA HT", "CA HT"),
-        ("va", None, "VA HT"),
-        ("resultat", "Résultat net", "Résultat Net"),
+        ("effectif", "effectif", "Effectif Salarié", "Effectif Salarié"),
+        ("ca", "chiffre d'affaires", "CA HT", "CA HT"),
+        ("va", "valeur ajoutée", None, "VA HT"),
+        ("resultat", "résultat net", "Résultat net", "Résultat Net"),
     ]
-    for cle, colonne_geo, colonne_taille in indicateurs:
+    for cle, libelle, colonne_geo, colonne_taille in indicateurs:
         total = pd.to_numeric(source_totals[cle], errors="coerce")
-        if pd.isna(total):
-            size_table[colonne_taille] = float("nan")
-            if colonne_geo:
-                geo_table[colonne_geo] = float("nan")
-            continue
-        base = size_table.loc[size_table["Taille"] == "TOTAL", colonne_taille].iloc[0]
-        base = pd.to_numeric(base, errors="coerce")
-        delta = total - (0 if pd.isna(base) else base)
-        for table, colonne, categorie, cible in [
-            (size_table, colonne_taille, "Taille", "GE"),
-            (geo_table, colonne_geo, "Localité", "ABIDJAN"),
-        ]:
+        somme = pd.to_numeric(size_table.loc[size_table["Taille"] == "TOTAL", colonne_taille].iloc[0], errors="coerce")
+        somme = 0 if pd.isna(somme) else somme
+        # En dessous du centime : arrondi des sommes, pas un écart entre les déclarations.
+        if abs((0 if pd.isna(total) else total) - somme) >= 0.01:
+            centrale_texte, ecart_texte = ("N/A", "N/A") if pd.isna(total) else (montant_exact(total), montant_exact(total - somme))
+            ecarts.append(f"{libelle} : centrale {centrale_texte}, somme des entreprises {montant_exact(somme)}, écart {ecart_texte}")
+        for table, colonne, categorie in ((size_table, colonne_taille, "Taille"), (geo_table, colonne_geo, "Localité")):
             if colonne is None:
                 continue
-            if delta != 0:
-                masque = table[categorie] == cible
-                table.loc[masque, colonne] = table.loc[masque, colonne].fillna(0) + delta
-            table.loc[table[categorie] == "TOTAL", colonne] = total
-    return geo_table, size_table
+            if pd.isna(total):
+                table[colonne] = float("nan")
+            else:
+                table.loc[table[categorie] == "TOTAL", colonne] = total
+    return geo_table, size_table, ecarts
+
+
+def montant_exact(valeur) -> str:
+    return f"{valeur:,.2f}".replace(",", " ").replace(".", ",").removesuffix(",00")
+
+
+def alerte_ecarts(ecarts: dict[str, list[str]]) -> list[str]:
+    """Une ligne par unité en écart, les premières seulement : le journal affiché est limité en taille."""
+    lignes = [f"{PREFIXE_ALERTE} {unite} : {' ; '.join(details)}." for unite, details in sorted(ecarts.items())]
+    reste = len(lignes) - ALERTES_MAX
+    return lignes if reste <= 0 else [*lignes[:ALERTES_MAX], f"{PREFIXE_ALERTE} {reste} autre(s) unité(s) en écart."]
 
 
 def populate_effectif_sheet(ws, source_ws, label, exercice):
@@ -565,9 +597,13 @@ def populate_ratio_sheet(ws, source_ws, label, exercice):
     )
 
 
-def populate_analyse_sheet(ws, label, legal_table, geo_table, size_table, source_totals, exercice):
-    write_rows_to_columns(ws, 10, ["C", "E", "G", "I"], legal_table[["Grandes Entreprises", "Petites Entreprises", "P.M.E.", "Total"]].values.tolist())
-    geo_table, size_table = adjust_analyse_tables(geo_table, size_table, source_totals)
+def populate_analyse_sheet(ws, label, legal_table, geo_table, size_table, source_totals, exercice) -> list[str]:
+    """Remplit la feuille Analyse et renvoie les écarts entre les totaux de la centrale et la somme des entreprises."""
+    write_rows_to_columns(ws, 10, list(LEGAL_COLUMNS.values()), legal_table[list(LEGAL_COLUMNS)].values.tolist())
+    for ligne in range(10, 16):  # G et H, défusionnées dans la maquette, y ont perdu le centrage des autres colonnes
+        for colonne in ("G", "H"):
+            ws[f"{colonne}{ligne}"].alignment = copy(ws[f"E{ligne}"].alignment)
+    geo_table, size_table, ecarts = appliquer_totaux_centrale(geo_table, size_table, source_totals)
     for table, colonnes in ((geo_table, ("Effectif Salarié", "CA HT", "Résultat net")),
                             (size_table, ("Effectif Salarié", "CA HT", "VA HT", "Résultat Net"))):
         for colonne in colonnes:
@@ -578,6 +614,7 @@ def populate_analyse_sheet(ws, label, legal_table, geo_table, size_table, source
     write_rows_to_columns(ws, 25, ["A", "C", "D", "E", "G"], named_cities[geo_columns].values.tolist())
     for label_geo, target_row in (("AUTRES", 38), ("TOTAL", 39)):
         write_rows_to_columns(ws, target_row, ["A", "C", "D", "E", "G"], geo_table.loc[geo_table["Localité"] == label_geo, geo_columns].values.tolist())
+    ws.page_setup.fitToHeight = 1  # le sommaire prévoit la feuille sur une seule page
     write_rows_to_columns(ws, 49, ["B", "C", "D", "F", "H"], size_table[["Nombre d'entreprises", "Effectif Salarié", "CA HT", "VA HT", "Résultat Net"]].values.tolist())
     total_mask = legal_table["Code_Juridique"].astype(str).str.strip().str.upper().eq("TOTAL")
     legal_sorted = legal_table.loc[~total_mask & legal_table["Total"].gt(0)].sort_values(by="Total", ascending=False, kind="stable")
@@ -589,15 +626,9 @@ def populate_analyse_sheet(ws, label, legal_table, geo_table, size_table, source
         append_text(ws, "A1", f" Les formes juridiques les plus représentées sont : {forms_text}.")
     else:
         append_text(ws, "A1", " Aucune forme juridique n'est renseignée.")
-    size_distribution = pd.Series({
-        "Grandes Entreprises": int(legal_table.iloc[-1]["Grandes Entreprises"]),
-        "Petites Entreprises": int(legal_table.iloc[-1]["Petites Entreprises"]),
-        "P.M.E.": int(legal_table.iloc[-1]["P.M.E."]),
-    }).sort_values(ascending=False, kind="stable")
-    ws["A17"] = (
-        f"Par taille, on observe {int(size_distribution.iloc[0])} {size_distribution.index[0]}, "
-        f"{int(size_distribution.iloc[1])} {size_distribution.index[1]} et {int(size_distribution.iloc[2])} {size_distribution.index[2]}."
-    )
+    size_distribution = legal_table.iloc[-1][SIZE_LABELS].astype(int).sort_values(ascending=False, kind="stable")
+    effectifs_tailles = [f"{nombre} {taille}" for taille, nombre in size_distribution.items()]
+    ws["A17"] = f"Par taille, on observe {', '.join(effectifs_tailles[:-1])} et {effectifs_tailles[-1]}."
     geo_ranked = geo_table.loc[~geo_table["Localité"].isin(["AUTRES", "TOTAL"]) & geo_table["Nombre d'entreprises"].gt(0)].sort_values(by="Nombre d'entreprises", ascending=False, kind="stable")
     if geo_ranked.empty:
         ws["A41"] = "La répartition disponible ne permet pas d'identifier une localité dominante."
@@ -612,27 +643,28 @@ def populate_analyse_sheet(ws, label, legal_table, geo_table, size_table, source
     present_sizes = size_detail.loc[size_detail["Nombre d'entreprises"].gt(0)]
     va_source = pd.to_numeric(source_totals["va"], errors="coerce")
     if pd.isna(va_source):
-        ws["A54"] = "La valeur ajoutée agrégée est indisponible (N/A)."
+        ws["A55"] = "La valeur ajoutée agrégée est indisponible (N/A)."
     elif va_source < 0:
-        ws["A54"] = f"La valeur ajoutée agrégée est négative et s'élève à {mont(source_totals['va'])} FCFA."
+        ws["A55"] = f"La valeur ajoutée agrégée est négative et s'élève à {mont(source_totals['va'])} FCFA."
         if not present_sizes.empty:
             contributions = [
                 f"les {SIZE_CODE_TO_LABEL[row['Taille']]} affichent {mont(row['VA HT'])} FCFA"
                 for _, row in present_sizes.iterrows()
             ]
-            append_text(ws, "A54", f" Par taille, {', '.join(contributions)}.")
+            append_text(ws, "A55", f" Par taille, {', '.join(contributions)}.")
     elif source_totals["va"] == 0 or present_sizes.empty:
-        ws["A54"] = f"La valeur ajoutée agrégée s'élève à {mont(source_totals['va'])} FCFA."
+        ws["A55"] = f"La valeur ajoutée agrégée s'élève à {mont(source_totals['va'])} FCFA."
     else:
         top_size = present_sizes.sort_values(by="VA HT", ascending=False, kind="stable").iloc[0]
-        ws["A54"] = (
+        ws["A55"] = (
             f"La valeur ajoutée de {mont(source_totals['va'])} FCFA est réalisée à {safe_pct(top_size['VA HT'], source_totals['va'], 1)}% "
             f"par les {SIZE_CODE_TO_LABEL[top_size['Taille']]}."
         )
-    pme_rows = present_sizes.loc[present_sizes["Taille"] == "PME"]
-    if not pme_rows.empty:
-        pme_ca = pme_rows.iloc[0]["CA HT"]
-        append_text(ws, "A54", f" Les PME contribuent à {safe_pct(pme_ca, size_detail['CA HT'].sum(), 1)}% du chiffre d'affaires.")
+    pme_rows = present_sizes.loc[present_sizes["Taille"].isin(SIZE_CODES_PME)]
+    if not pme_rows.empty and pd.notna(pd.to_numeric(source_totals["ca"], errors="coerce")):
+        pme_ca = pme_rows["CA HT"].sum()
+        append_text(ws, "A55", f" Les PME (micro, petites et moyennes entreprises) contribuent à {safe_pct(pme_ca, size_detail['CA HT'].sum(), 1)}% du chiffre d'affaires.")
+    return ecarts
 
 
 def populate_classement_va(ws, entd, label, exercice):
@@ -669,23 +701,42 @@ def populate_classement_ca(ws, entd):
     ws["C9"] = part_marche_top(ca_series, 20)
 
 
-def generate_centrale_source(database_path: str, niveau: str, code: str, work_dir: Path) -> Path:
-    source_path = work_dir / f"source_centrale_{niveau}_{code}.xlsx"
+def generate_centrale_sources(database_path: str, niveau: str, codes: list[str], source_path: Path) -> None:
+    """Tableaux de la centrale de toutes les unités, calculés en une seule passe : une feuille par unité."""
     source_workbook = Workbook()
-    source_sheet = source_workbook.active
-    source_sheet.title = f"{unit_prefix(niveau)} {code}"
+    source_workbook.remove(source_workbook.active)
+    for code in codes:
+        source_workbook.create_sheet(f"{unit_prefix(niveau)} {code}")
     source_workbook.save(source_path)
     source_workbook.close()
 
     if niveau == "activite":
-        ok = centrale.centrale_secteur(database_path, "", "", database_path, str(source_path), secteurs_selectionnes=[code])
-    elif niveau == "groupe":
-        ok = centrale.centrale_division(database_path, "", "", database_path, str(source_path), divisions_selectionnees=[code], niveau_agregation="groupe")
+        ok = centrale.centrale_secteur(database_path, "", "", database_path, str(source_path), secteurs_selectionnes=codes)
     else:
-        ok = centrale.centrale_division(database_path, "", "", database_path, str(source_path), divisions_selectionnees=[code])
+        ok = centrale.centrale_division(database_path, "", "", database_path, str(source_path), divisions_selectionnees=codes, niveau_agregation=niveau)
     if not ok:
-        raise RuntimeError(f"La génération interne des tableaux source a échoué pour {niveau} {code}.")
-    return source_path
+        raise RuntimeError(f"La génération interne des tableaux source a échoué ({len(codes)} unité(s), niveau {niveau}).")
+
+
+def lire_sources(source_path: Path, niveau: str, codes: list[str]) -> dict[str, dict]:
+    """Cellules remplies {(ligne, colonne): valeur} de la feuille de chaque unité."""
+    source_wb = load_workbook(source_path, data_only=True, keep_links=False, read_only=True)
+    try:
+        noms = {code: f"{unit_prefix(niveau)} {code}" for code in codes}
+        absentes = [nom for nom in noms.values() if nom not in source_wb.sheetnames]
+        if absentes:
+            raise KeyError(f"Feuilles source absentes du classeur temporaire : {', '.join(absentes)}.")
+        return {
+            code: {
+                (ligne, colonne): valeur
+                for ligne, valeurs in enumerate(source_wb[nom].iter_rows(values_only=True), start=1)
+                for colonne, valeur in enumerate(valeurs, start=1)
+                if valeur is not None
+            }
+            for code, nom in noms.items()
+        }
+    finally:
+        source_wb.close()
 
 
 def infer_exercice(database_path: str) -> str:
@@ -718,6 +769,117 @@ def package_outputs(outputs: list[Path], output_dir: Path, niveau: str, exercice
     return zip_path
 
 
+def remplir_image(travail: dict, commun: dict) -> list[str]:
+    """Remplit et enregistre le classeur d'une unité, à partir de ses tableaux déjà calculés. Renvoie ses écarts."""
+    entd, label, exercice = travail["entreprises"], travail["label"], commun["exercice"]
+    source_ws = Workbook().active
+    for (ligne, colonne), valeur in travail["cellules"].items():
+        source_ws.cell(row=ligne, column=colonne, value=valeur)
+
+    target_wb = load_target_workbook(commun["template"], travail["target_path"])
+    try:
+        analyse_ws, effectif_ws, bilan_ws, ratio_ws, classement_va_ws, classement_ca_ws = (
+            require_sheet(target_wb, nom) for nom in FEUILLES_MODELE
+        )
+        legal_table = build_legal_table(entd)
+        geo_table = build_geo_table(entd, commun["city_order"])
+        size_table = build_size_table(entd)
+        source_totals = populate_bilan_sheet(bilan_ws, source_ws, label, exercice)
+        source_totals["effectif"] = populate_effectif_sheet(effectif_ws, source_ws, label, exercice)
+        populate_ratio_sheet(ratio_ws, source_ws, label, exercice)
+        ecarts = populate_analyse_sheet(analyse_ws, label, legal_table, geo_table, size_table, source_totals, exercice)
+        populate_classement_va(classement_va_ws, entd, label, exercice)
+        populate_classement_ca(classement_ca_ws, entd)
+        save_workbook_atomic(target_wb, travail["target_path"])
+        return ecarts
+    finally:
+        target_wb.close()
+
+
+def nombre_processus(nombre_images: int) -> int:
+    return max(1, min(PROCESSUS_MAX, (os.cpu_count() or 1) // 2, nombre_images // 2))
+
+
+def remplir_images(travaux: list[dict], commun: dict, work_dir: Path):
+    """Remplit toutes les images et renvoie (code, écarts) de chacune dès qu'elle est enregistrée.
+
+    Avec plusieurs processus, chacun relance ce fichier (voir ``remplir_lot``) au lieu de passer par
+    ``multiprocessing`` : sous Windows, celui-ci relancerait toute l'application Streamlit dans chaque processus.
+    """
+    processus_utiles = nombre_processus(len(travaux))
+    if processus_utiles == 1:
+        for travail in travaux:
+            yield travail["code"], remplir_image(travail, commun)
+        return
+
+    # Les plus grosses unités sont réparties entre les lots, qui durent ainsi à peu près le même temps.
+    par_taille = sorted(travaux, key=lambda travail: len(travail["entreprises"]), reverse=True)
+    messages: queue.Queue = queue.Queue()
+
+    def lire(numero: int, sortie):
+        try:
+            for ligne in sortie:
+                if ligne.startswith("{"):
+                    messages.put((numero, json.loads(ligne)))
+        finally:
+            messages.put((numero, None))
+
+    lances: list[subprocess.Popen] = []
+    lecteurs: list[threading.Thread] = []
+    with tempfile.TemporaryDirectory(prefix="lots_", dir=work_dir, ignore_cleanup_errors=True) as dossier:
+        journaux = [Path(dossier) / f"journal_{numero}.txt" for numero in range(processus_utiles)]
+        try:
+            for numero, journal in enumerate(journaux):
+                lot = Path(dossier) / f"lot_{numero}.pkl"
+                lot.write_bytes(pickle.dumps((par_taille[numero::processus_utiles], commun)))
+                with journal.open("w", encoding="utf-8") as erreurs:
+                    processus = subprocess.Popen(
+                        [sys.executable, "-X", "utf8", str(Path(__file__).resolve()), str(lot)],
+                        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=erreurs, text=True, encoding="utf-8",
+                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                    )
+                lances.append(processus)
+                lecteurs.append(threading.Thread(target=lire, args=(numero, processus.stdout), daemon=True))
+                lecteurs[-1].start()
+            en_cours = len(lances)
+            while en_cours:
+                numero, message = messages.get()
+                if message is None:
+                    en_cours -= 1
+                    if lances[numero].wait() != 0:
+                        fin = journaux[numero].read_text(encoding="utf-8", errors="replace")[-2000:]
+                        raise RuntimeError(f"Un processus de remplissage des images s'est arrêté avant la fin.\n{fin}")
+                elif "erreur" in message:
+                    raise RuntimeError(f"Le remplissage de l'image {message['code']} a échoué : {message['erreur']}\n{message['detail']}")
+                else:
+                    yield message["code"], message["ecarts"]
+        finally:
+            for processus in lances:
+                if processus.poll() is None:
+                    processus.kill()
+                processus.wait()
+            for lecteur in lecteurs:
+                lecteur.join()
+            for processus in lances:
+                processus.stdout.close()
+
+
+def remplir_lot(chemin: str) -> None:
+    """Programme d'un processus de remplissage : une ligne JSON sur la sortie standard par image."""
+    sortie = sys.stdout
+    with redirect_stdout(sys.stderr):  # la sortie standard est réservée aux messages
+        travaux, commun = pickle.loads(Path(chemin).read_bytes())
+        for travail in travaux:
+            message = {"code": travail["code"]}
+            try:
+                message["ecarts"] = remplir_image(travail, commun)
+            except Exception as err:
+                message.update(erreur=f"{type(err).__name__} : {err}", detail=traceback.format_exc())
+            print(json.dumps(message), file=sortie, flush=True)
+            if "erreur" in message:
+                return
+
+
 def produire_images_economiques(
     database_path: str,
     template_path: str,
@@ -748,53 +910,51 @@ def produire_images_economiques(
     output_dir = work_dir / "sorties"
     try:
         output_dir.mkdir(parents=True, exist_ok=True)
-        outputs: list[Path] = []
-        for index, code in enumerate(codes, start=1):
+        prefixe = unit_prefix(niveau)
+        for code in codes:
             if code not in groups:
-                print(f"{unit_prefix(niveau)} {code}: aucune entreprise dans la base, image ignorée.")
-                continue
-            entd = groups[code]
-            print(f"Production image économique {unit_prefix(niveau)} {code} en cours...")
-            with ExitStack() as resources:
-                source_path = work_dir / f"source_centrale_{niveau}_{code}.xlsx"
-                resources.callback(lambda: source_path.unlink(missing_ok=True))
-                source_path = generate_centrale_source(database_path, niveau, code, work_dir)
-                source_wb = load_workbook(source_path, data_only=True, keep_links=False, read_only=True)
-                resources.callback(source_wb.close)
-                source_sheet_name = f"{unit_prefix(niveau)} {code}"
-                if source_sheet_name not in source_wb.sheetnames:
-                    raise KeyError(f"La feuille source '{source_sheet_name}' est absente du classeur temporaire.")
-                source_ws = source_wb[source_sheet_name]
-
-                target_path = output_path_for(output_dir, niveau, code, exercice, len(entd))
-                target_wb = load_target_workbook(template, target_path)
-                resources.callback(target_wb.close)
-                analyse_ws = require_sheet(target_wb, "Analyse")
-                effectif_ws = require_sheet(target_wb, "EffectifSalaire")
-                bilan_ws = require_sheet(target_wb, "BilanTFT")
-                ratio_ws = require_sheet(target_wb, "Ratio (2)")
-                classement_va_ws = require_sheet(target_wb, "ClassementVA")
-                classement_ca_ws = require_sheet(target_wb, "ClassementCA")
-
-                label = labels.get(code, code)
-                legal_table = build_legal_table(entd)
-                geo_table = build_geo_table(entd, city_order)
-                size_table = build_size_table(entd)
-                source_totals = populate_bilan_sheet(bilan_ws, source_ws, label, exercice)
-                source_totals["effectif"] = populate_effectif_sheet(effectif_ws, source_ws, label, exercice)
-                populate_ratio_sheet(ratio_ws, source_ws, label, exercice)
-                populate_analyse_sheet(analyse_ws, label, legal_table, geo_table, size_table, source_totals, exercice)
-                populate_classement_va(classement_va_ws, entd, label, exercice)
-                populate_classement_ca(classement_ca_ws, entd)
-
-                save_workbook_atomic(target_wb, target_path)
-                outputs.append(target_path)
-            print(f"Image économique {unit_prefix(niveau)} {code} terminée ({index}/{len(codes)})")
-
-        if not outputs:
+                print(f"{prefixe} {code}: aucune entreprise dans la base, image ignorée.")
+        codes = [code for code in dict.fromkeys(codes) if code in groups]
+        if not codes:
             raise ValueError("Aucune image économique n'a été produite.")
+
+        print(f"Calcul des tableaux de {len(codes)} unité(s) en cours...")
+        source_path = work_dir / f"source_centrale_{niveau}.xlsx"
+        try:
+            generate_centrale_sources(database_path, niveau, codes, source_path)
+            cellules = lire_sources(source_path, niveau, codes)
+        finally:
+            source_path.unlink(missing_ok=True)
+
+        commun = {"template": template, "city_order": city_order, "exercice": exercice}
+        travaux = [
+            {
+                "code": code,
+                "label": labels.get(code, code),
+                "cellules": cellules[code],
+                "entreprises": groups[code],
+                "target_path": output_path_for(output_dir, niveau, code, exercice, len(groups[code])),
+            }
+            for code in codes
+        ]
+        print(f"Production image économique en cours : {len(travaux)} classeur(s), {nombre_processus(len(travaux))} processus...")
+        terminees, ecarts = set(), {}
+        for code, details in remplir_images(travaux, commun, work_dir):
+            terminees.add(code)
+            if details:
+                ecarts[f"{prefixe} {code}"] = details
+            print(f"Image économique {prefixe} {code} terminée ({len(terminees)}/{len(travaux)})")
+        if terminees != set(codes):
+            raise RuntimeError(f"Images économiques non confirmées : {', '.join(sorted(set(codes) - terminees))}.")
+        for ligne in alerte_ecarts(ecarts):
+            print(ligne)
+        outputs = [travail["target_path"] for travail in travaux]
         return package_outputs(outputs, output_dir, niveau, exercice)
     except BaseException:
         if owns_work_dir:
             shutil.rmtree(work_dir, ignore_errors=True)
         raise
+
+
+if __name__ == "__main__":
+    remplir_lot(sys.argv[1])

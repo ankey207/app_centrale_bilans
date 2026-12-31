@@ -140,6 +140,8 @@ if resultat is not None:
             st.success("Images économiques produites avec succès.")
         else:
             st.success("Fichier Excel produit avec succès.")
+        for message in resultat.get("ecarts", []):
+            st.warning(message, title="Écart entre la centrale et la somme des entreprises")
         for message in resultat.get("warnings", []):
             st.warning(message, title="Contrôle du jeu de données complet")
         st.caption(f"Fichier disponible : {resultat['download_name']}")

@@ -296,18 +296,18 @@ class SelectionAndImageTrackingTests(unittest.TestCase):
         }
         self.source_paths = []
 
-        def create_source(database, niveau, code, work_dir):
+        def create_source(database, niveau, codes, source):
             # Keep real image generation, packaging and logging; replace only
             # the independent central-balance calculation with a tiny workbook.
-            source = work_dir / f"source_centrale_{niveau}_{code}.xlsx"
             workbook = Workbook()
-            workbook.active.title = f"{self.ui.imageeco.unit_prefix(niveau)} {code}"
-            workbook.active["I168"] = 123
-            workbook.active["E264"] = "N/A"
+            workbook.remove(workbook.active)
+            for code in codes:
+                sheet = workbook.create_sheet(f"{self.ui.imageeco.unit_prefix(niveau)} {code}")
+                sheet["I168"] = 123
+                sheet["E264"] = "N/A"
             workbook.save(source)
             workbook.close()
             self.source_paths.append(source)
-            return source
 
         self.create_source = create_source
         self.app = None
@@ -321,7 +321,7 @@ class SelectionAndImageTrackingTests(unittest.TestCase):
 
     def page(self):
         self.enterContext(patch.object(st, "file_uploader", side_effect=lambda label, **kwargs: self.uploads[label]))
-        self.enterContext(patch.object(pilotage.imageeco, "generate_centrale_source", side_effect=self.create_source))
+        self.enterContext(patch.object(pilotage.imageeco, "generate_centrale_sources", side_effect=self.create_source))
         self.app = open_app()
         self.assertEqual(len(self.app.exception), 0)
         return self.app
@@ -369,6 +369,8 @@ class SelectionAndImageTrackingTests(unittest.TestCase):
 
     def test_image_metrics_match_the_real_archive_at_each_level(self):
         app = self.page()
+        # Deux processus de remplissage : la progression affichée vient de leurs messages.
+        self.enterContext(patch.object(pilotage.imageeco, "nombre_processus", return_value=2))
         for production, expected_codes in [
             ("Image economique - Activites", ["A010101", "A020103"]),
             ("Image economique - Groupes", ["A0101", "A0201"]),
@@ -382,6 +384,11 @@ class SelectionAndImageTrackingTests(unittest.TestCase):
                 self.assertEqual(result["status"], "success", result.get("log"))
                 self.assertEqual(app.metric[0].value, "2/2")
                 self.assertEqual(app.metric[0].delta, "100%")
+                # Les totaux de la source factice diffèrent des entreprises : chaque unité est signalée à l'écran.
+                self.assertEqual(len(result["ecarts"]), 2)
+                messages = [warning.value for warning in app.warning]
+                for code in expected_codes:
+                    self.assertTrue(any(f" {code} : " in message and "écart" in message for message in messages), messages)
                 with zipfile.ZipFile(io.BytesIO(result["data"])) as archive:
                     names = archive.namelist()
                 self.assertEqual(len(names), 2)

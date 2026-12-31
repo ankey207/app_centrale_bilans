@@ -558,9 +558,10 @@ def modele_indicateurs() -> SlayerModel:
         100 * valeur_ajoutee / nullif(chiffre_affaires, 0) AS taux_valeur_ajoutee,
         100 * excedent_brut_exploitation / nullif(chiffre_affaires, 0) AS taux_marge_ebe,
         100 * resultat_net / nullif(capitaux_propres, 0) AS rentabilite_capitaux_propres,
-        CASE WHEN coalesce(chiffre_affaires, 0) >= 1000000000 THEN 'Grandes Entreprises'
-             WHEN coalesce(chiffre_affaires, 0) < 30000000 THEN 'Petites Entreprises'
-             ELSE 'P.M.E.' END AS taille_entreprise,
+        CASE WHEN coalesce(chiffre_affaires, 0) > 1000000000 OR coalesce(effectif_total, 0) >= 200 THEN 'Grandes Entreprises'
+             WHEN coalesce(chiffre_affaires, 0) > 150000000 OR coalesce(effectif_total, 0) > 50 THEN 'Moyennes Entreprises'
+             WHEN coalesce(chiffre_affaires, 0) > 30000000 OR coalesce(effectif_total, 0) > 10 THEN 'Petites Entreprises'
+             ELSE 'Micro-entreprises' END AS taille_entreprise,
         {(",\n        ").join(f"{tranche_sql(*definition)} AS {nom}" for nom, definition in TRANCHES.items())},
         CASE WHEN excedent_brut_exploitation IS NOT NULL AND total_bilan IS NOT NULL THEN excedent_brut_exploitation END AS ebe_rentabilite_globale,
         CASE WHEN excedent_brut_exploitation IS NOT NULL AND total_bilan IS NOT NULL THEN total_bilan END AS actif_rentabilite_globale,
@@ -676,7 +677,7 @@ def modele_indicateurs() -> SlayerModel:
             c("taux_valeur_ajoutee", "Taux de valeur ajoutée = valeur ajoutée / chiffre d'affaires." + pct),
             c("taux_marge_ebe", "Taux de marge brute d'exploitation = EBE / chiffre d'affaires." + pct),
             c("rentabilite_capitaux_propres", "Rentabilité des capitaux propres = résultat net / capitaux propres (ce n'est pas un ratio du tableau de la Centrale)." + pct),
-            c("taille_entreprise", "Taille des images économiques, selon le chiffre d'affaires (absent compté 0) : Grandes Entreprises (CA >= 1 milliard FCFA), P.M.E. (de 30 millions à moins d'1 milliard), Petites Entreprises (CA < 30 millions).", s),
+            c("taille_entreprise", "Taille des images économiques, selon le chiffre d'affaires (CA) ou l'effectif total YO (absents comptés 0) ; première condition remplie : Grandes Entreprises (CA > 1 milliard FCFA ou effectif >= 200), Moyennes Entreprises (CA > 150 millions ou effectif > 50), Petites Entreprises (CA > 30 millions ou effectif > 10), Micro-entreprises (les autres). PME = Moyennes, Petites et Micro-entreprises réunies.", s),
             c("tranche_chiffre_affaires", "Tranche de CA de la feuille RepartitionCa (1. [0;25 000 000] à 8. +5 000 000 000) ; NULL si le CA est absent ou négatif : ces entreprises ne figurent pas dans la feuille.", s),
             c("tranche_effectif", "Tranche d'effectif total YO de la feuille RepartitionEffectif (1. 0/10 à 8. +1000) ; NULL si l'effectif est absent.", s),
             c("tranche_resultat_net", "Tranche de résultat net de la feuille RepartitionResultat (1. ]-∞;-100 000 000] à 8. ]250 000 000;+∞[) ; NULL si le résultat net est absent.", s),
@@ -1207,7 +1208,9 @@ MEMOIRES = [
       "indicateurs_entreprises.taux_rentabilite_economique_global", "effectifs_par_categorie.masse_salariale_uemoa"]),
     ("kb.image-economique", "Images économiques : population, taille, formes juridiques, localités, classements",
      "Les images économiques (par activité, groupe ou division) excluent les entreprises sans activité (activite_code NR00000). "
-     "Taille : indicateurs_entreprises.taille_entreprise (Grandes Entreprises CA >= 1 milliard, P.M.E., Petites Entreprises CA < 30 millions). "
+     "Taille : indicateurs_entreprises.taille_entreprise (première condition remplie : Grandes Entreprises CA > 1 milliard "
+     "ou effectif >= 200, Moyennes Entreprises CA > 150 millions ou effectif > 50, Petites Entreprises CA > 30 millions ou effectif > 10, "
+     "Micro-entreprises sinon). Les PME réunissent Moyennes, Petites et Micro-entreprises. "
      "Tableau 1 : nombre d'entreprises par entreprises.categorie_juridique (Etablissement public, Société Anonyme, SARL, Entreprise "
      "individuelle, Autres) et par taille. Tableau des localités : l'image économique normalise et regroupe les villes selon "
      "sa propre règle, que l'assistant n'applique pas ; il ventile par entreprises.ville, la ville telle que déclarée, et doit le dire. "
@@ -1231,7 +1234,8 @@ MEMOIRES = [
      "Europe (la France d'abord), Amérique, Asie, autres ; dans un continent, un pays nommé passe avant le regroupement "
      "« Autres pays... » (Autres européens hors UE avant Autres pays de l'UE) ; à rang égal, le montant des parts, "
      "puis le premier actionnaire. Si aucun actionnaire n'a de nombre de parts et que tous ont le même pays, ce pays est "
-     "retenu ; sans parts et avec plusieurs pays, aucun pays de contrôle. "
+     "retenu ; sans parts et avec plusieurs pays, aucun pays de contrôle. Une entreprise sans aucun actionnaire déclaré prend le pays "
+     "de sa ligne « Apporteurs, capital non appelé » (ligne absente du modèle actionnaires). "
      "Les tableaux « Contrôle financier » attribuent tout le capital (CA + HA) de l'entreprise à ce pays, regroupé par zone_controle. "
      "Codes Côte d'Ivoire : 00 capitaux publics, 03 capitaux privés.",
      ["entreprises.type_controle", "indicateurs_entreprises.pays_controle", "indicateurs_entreprises.zone_controle", "actionnaires.pays"]),

@@ -322,7 +322,7 @@ class ConcordanceDeclarations(unittest.TestCase):
         analyse=self.book("Analyse").workbook.active
         fixtures.image.populate_analyse_sheet(analyse,"Essai",fixtures.image.build_legal_table(data),geo,tailles,totaux,"2024")
         self.assertEqual(analyse["G39"].value,"N/A")
-        self.assertEqual(analyse["H52"].value,"N/A")
+        self.assertEqual(analyse["H53"].value,"N/A")
         self.assertIn("N/A",analyse["A41"].value)
         self.assertIn("N/A",bilan["A83"].value)
 
@@ -341,7 +341,7 @@ class ConcordanceDeclarations(unittest.TestCase):
         fixtures.image.populate_analyse_sheet(analyse,"Essai",fixtures.image.build_legal_table(data),
             fixtures.image.build_geo_table(data,["ABIDJAN","AUTRES"]),fixtures.image.build_size_table(data),totaux,"2024")
         self.assertEqual(analyse["G39"].value,0)
-        self.assertEqual(analyse["H52"].value,0)
+        self.assertEqual(analyse["H53"].value,0)
         self.assertNotIn("N/A",analyse["A41"].value)
 
 

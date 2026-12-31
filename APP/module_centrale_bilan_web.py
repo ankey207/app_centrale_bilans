@@ -1119,16 +1119,22 @@ def production_details_secteur(serveur_name:str,user:str,password:str,bd_name:st
 Ces fonctions sont utiles pour les fonctions suivantes
 '''
 
-def nombre_entreprise(serveur_name:str,user:str,password:str,bd_name:str,fichier:xlwings.Book,feuille:str,lignes:list,colonne:str):
+def nombre_entreprise(serveur_name:str,user:str,password:str,bd_name:str,fichier:xlwings.Book,feuille:str,lignes:list,colonne:str,normal_seul:bool=False):
     """
     Cette fonction permet d'insérer la répartition des entreprises selon le système comptable (Normal et SMT)  Centrale de bilan synthèse et analyse
+    normal_seul : feuille qui ne concerne que le système normal (TFT) ; les SMT ne sont ni affichées ni comptées dans le total.
     """
     scripts=['nbr_entr.sql']
     resultats=Acces_sql.lancement_scripts_sql(serveur_name,user,password,bd_name,scripts)
     nombres=[ligne[1] for ligne in resultats[0]]
-    nombres[0]=nombres[1]+nombres[2]
+    nombres=nombres_systeme_normal(nombres) if normal_seul else [nombres[1]+nombres[2],nombres[1],nombres[2]]
     for i in range(len(lignes)):
         insert_in_excel(fichier,nombres[i],feuille,lignes[i],colonne)
+
+
+def nombres_systeme_normal(nombres:list)->list:
+    """[total, NORMAL, SMT] d'un tableau limité au système normal : le total est celui des NORMAL, la cellule SMT reste vide."""
+    return [nombres[1],nombres[1],None]
 
 
 def nombres_entreprises_par_activite(serveur_name:str,bd_name:str)->dict:
@@ -1164,7 +1170,8 @@ def ecrire_nombres_entreprises(fichier:xlwings.Book,feuille:str,nombres:list)->i
     """
     Remplit chaque bloc « Nombre d'entreprises concernées » de la feuille (bilan, compte de résultat, TFT) :
     total, entreprises NORMAL puis SMT, sur la ligne du libellé et les deux suivantes, à droite du libellé.
-    Les blocs sont repérés par leur libellé, quelle que soit leur position dans la maquette.
+    Les blocs sont repérés par leur libellé, quelle que soit leur position dans la maquette. Le bloc du TFT
+    (tableau commençant par la référence ZA) ne concerne que le système normal : son libellé SMT éventuel est effacé.
     Renvoie le nombre de blocs remplis.
     """
     worksheet=fichier.sheets[feuille].worksheet
@@ -1172,7 +1179,10 @@ def ecrire_nombres_entreprises(fichier:xlwings.Book,feuille:str,nombres:list)->i
             if isinstance(cellule.value,str) and "entreprises concern" in " ".join(cellule.value.lower().split())]
     for cellule in ancres:
         colonne=_colonne_apres_libelle(worksheet,cellule)
-        for decalage,nombre in enumerate(nombres):
+        tft=any(valeur=="ZA" for ligne in worksheet.iter_rows(min_row=cellule.row+3,max_row=cellule.row+6,max_col=15,values_only=True) for valeur in ligne)
+        if tft:
+            set_cell_value(worksheet,cellule.row+2,cellule.column,None)
+        for decalage,nombre in enumerate(nombres_systeme_normal(nombres) if tft else nombres):
             set_cell_value(worksheet,cellule.row+decalage,colonne,nombre)
     return len(ancres)
 
@@ -1556,7 +1566,7 @@ def tft(serveur_name:str,user:str,password:str,bd_name:str,fichier:xlwings.Book)
     
     id=[7,9,10,11,12,13,14,15,17,18,19,	20,21,22,24,25,26,27,28,30,31,32,33,34,35,36] # Les lignes qui doivent contenir les données (tft) selon le format du tableau de 2018
     creation_tableau(fichier,valeurs,'TFT',"E",id) # J est la colonne qui doit contenir les données comme défini dans le classeur excel
-    nombre_entreprise(serveur_name,user,password,bd_name,fichier,'TFT',[2,3,4],"D")
+    nombre_entreprise(serveur_name,user,password,bd_name,fichier,'TFT',[2,3,4],"D",normal_seul=True)
 
 
 

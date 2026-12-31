@@ -321,14 +321,28 @@ class NombresEntreprisesTest(unittest.TestCase):
             sheet[f"{colonne}{ligne}"] = "Nombre d'entreprises concernées :"
             sheet[f"{colonne}{ligne + 1}"] = "Entreprises utilisant le système comptable normal :"
             sheet[f"{colonne}{ligne + 2}"] = "Entreprises utilisant le système comptable SMT  :"
+        sheet["C140"] = "ZA"  # première référence du TFT
         sheet["E138"] = 505  # valeur résiduelle de la maquette, à remplacer
         return book, sheet
 
     def test_les_trois_blocs_sont_remplis(self):
         book, sheet = self.feuille_unite("DIVISION A01")
         self.assertEqual(moteur.ecrire_nombres_entreprises(book, "DIVISION A01", [7, 3, 4]), 3)
-        for cellules in (("D41", "D42", "D43"), ("E80", "E81", "E82"), ("E136", "E137", "E138")):
+        for cellules in (("D41", "D42", "D43"), ("E80", "E81", "E82")):
             self.assertEqual([sheet[c].value for c in cellules], [7, 3, 4])
+        # Le TFT ne concerne que le système normal : ni nombre ni libellé SMT.
+        self.assertEqual([sheet[c].value for c in ("E136", "E137", "E138", "D138")], [3, 3, None, None])
+        self.assertIn("SMT", sheet["D82"].value)
+
+    def test_tft_de_la_synthese_limite_au_systeme_normal(self):
+        with duckdb.connect(self.database) as conn:
+            conn.execute("INSERT INTO entreprise (NCC, COD_CLS_ACTI, COD_SECT_ACTI, SYS_PRAT) VALUES ('E2', 'A01010101', 'A010101', 'SMT')")
+        for normal_seul, attendu in ((False, [2, 1, 1]), (True, [1, 1, None])):
+            book = self.book("TFT")
+            book.workbook.active["D4"] = 505  # valeur résiduelle de la maquette
+            moteur.nombre_entreprise(self.database, "", "", self.database, book, "TFT", [2, 3, 4], "D", normal_seul=normal_seul)
+            with self.subTest(normal_seul=normal_seul):
+                self.assertEqual([book.workbook.active[f"D{ligne}"].value for ligne in (2, 3, 4)], attendu)
 
     def test_libelle_fusionne(self):
         book = self.book("Bilan")
@@ -424,7 +438,8 @@ class PaysControleTest(unittest.TestCase):
     enterprise = CalculsTest.enterprise
     run_function = CalculsTest.run_function
 
-    # entreprise : (actionnaires [(pays, parts, montant)], pays attendu, None = aucun pays) ; capitaux en puissances
+    APPORTEURS = "APPORTEURS, CAPITAL NON APPELE"
+    # entreprise : (actionnaires [(pays, parts, montant[, nom])], pays attendu, None = aucun pays) ; capitaux en puissances
     # de 2, distincts et exacts en double, pour lire chaque décision dans les totaux par pays.
     CAS = {
         "E1": ([("00", 50, 0), ("03", 50, 0)], "03"),          # capitaux privés avant capitaux publics
@@ -444,10 +459,15 @@ class PaysControleTest(unittest.TestCase):
         "E15": ([("23", None, 0), ("03", None, 9)], None),     # parts non renseignées, plusieurs pays : aucun pays
         "E16": ([("23", None, 0), (None, None, 0)], None),     # parts non renseignées, un pays inconnu : aucun pays
         "E17": ([("23", 10, 0), ("03", None, 0)], "23"),       # parts sur une partie des lignes : ces lignes décident
+        "E18": ([("23", None, 0, APPORTEURS)], "23"),  # aucun actionnaire : pays des apporteurs
+        "E19": ([(None, None, 0, ""), ("40", None, 0, APPORTEURS)], "40"),     # une ligne vide n'est pas un actionnaire
+        "E20": ([("23", None, 0, APPORTEURS), ("03", None, 0, APPORTEURS)], None),  # apporteurs de plusieurs pays : aucun pays
+        "E21": ([("40", None, 0, APPORTEURS), ("23", 5, 0)], "23"),            # un actionnaire déclaré l'emporte
+        "E22": ([("40", None, 0, APPORTEURS), (None, None, 0)], None),         # actionnaire sans pays : pas de remplacement
     }
 
     def test_pays_retenu_selon_la_proximite_avec_la_cote_d_ivoire(self):
-        codes = sorted({pays for actionnaires, _ in self.CAS.values() for pays, _, _ in actionnaires if pays})
+        codes = sorted({pays for actionnaires, _ in self.CAS.values() for pays, *_ in actionnaires if pays})
         attendu = {}
         with duckdb.connect(self.database) as conn:
             conn.executemany("INSERT INTO pays (COD_PAYS, LIB_PAYS) VALUES (?, ?)", [(c, f"Pays {c}") for c in codes])
@@ -456,9 +476,9 @@ class PaysControleTest(unittest.TestCase):
                     self.enterprise(conn, code)
                 capital = 2 ** rang
                 conn.execute("INSERT INTO passif (NCC, CODE, MNT_NET_EXO) VALUES (?, 'CA', ?)", [code, str(capital)])
-                for ligne, (cod_pays, parts, montant) in enumerate(actionnaires, start=1):
+                for ligne, (cod_pays, parts, montant, *nom) in enumerate(actionnaires, start=1):
                     conn.execute("INSERT INTO note_13 (NCC, CODE, ACTIONNAIRE, COD_PAYS, NBRE_PART, MNT_TOT_PART) "
-                                 "VALUES (?, ?, ?, ?, ?, ?)", [code, str(ligne), f"Actionnaire {ligne}", cod_pays,
+                                 "VALUES (?, ?, ?, ?, ?, ?)", [code, str(ligne), nom[0] if nom else f"Actionnaire {ligne}", cod_pays,
                                                                  None if parts is None else str(parts), str(montant)])
                 if pays:
                     attendu[pays] = attendu.get(pays, 0) + capital

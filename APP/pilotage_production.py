@@ -895,10 +895,13 @@ def produire(
                 warnings = avertissements_declarations(str(db_path), (info.st_mtime_ns, info.st_size))
             except Exception as err:
                 warnings = [f"Contrôle de cohérence des déclarations indisponible : {type(err).__name__}."]
+            alertes = [ligne.removeprefix(imageeco.PREFIXE_ALERTE).strip() for ligne in production_log.splitlines()
+                       if ligne.startswith(imageeco.PREFIXE_ALERTE)]
             incomplete = isinstance(ok, moteur.ProductionIncomplete)
             return {
                 "status": "incomplete" if incomplete else "success",
                 "errors": dict(ok.erreurs) if incomplete else {},
+                "ecarts": alertes,
                 "warnings": warnings,
                 "data": output_path.read_bytes(),
                 "download_name": output_path.name if produced_output_path else output_filename(template_name),

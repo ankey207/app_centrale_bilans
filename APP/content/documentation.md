@@ -128,6 +128,10 @@ TFT ou ratios. Les modes **Image economique - Activites**,
 **Image economique - Divisions** produisent un classeur
 image economique complet par unite demandee. Ces productions utilisent
 la meme base DuckDB et ne demandent pas de classeur centrale deja produit.
+Les tableaux de toutes les unites sont d'abord calcules en une seule passe,
+pendant laquelle le compteur d'images reste a zero, puis les classeurs sont
+remplis en parallele. Dans les classements, les entreprises a egalite sont
+departagees par raison sociale, puis par NCC.
 
 ### 11. Procedure de production
 

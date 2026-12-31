@@ -1,6 +1,9 @@
+import contextlib
+import io
 import sys
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
@@ -53,16 +56,45 @@ class EconomicCommentsTests(unittest.TestCase):
             image.build_geo_table(entd, city_order), image.build_size_table(entd), totals, "2023",
         )
 
-    def test_size_classification_uses_turnover_only_at_all_boundaries(self):
+    def test_size_classification_uses_turnover_or_employment_at_all_boundaries(self):
         for ca, employees, expected in [
-            (0, 100, "Petites Entreprises"),
-            (29_999_999, 100, "Petites Entreprises"),
-            (30_000_000, 100, "P.M.E."),
-            (999_999_999, 100, "P.M.E."),
-            (1_000_000_000, 0, "Grandes Entreprises"),
+            (0, 0, "Micro-entreprises"), (30_000_000, 10, "Micro-entreprises"),
+            (30_000_001, 0, "Petites Entreprises"), (0, 11, "Petites Entreprises"), (150_000_000, 50, "Petites Entreprises"),
+            (150_000_001, 0, "Moyennes Entreprises"), (0, 51, "Moyennes Entreprises"), (1_000_000_000, 199, "Moyennes Entreprises"),
+            (1_000_000_001, 0, "Grandes Entreprises"), (0, 200, "Grandes Entreprises"),
+            (None, None, "Micro-entreprises"),
         ]:
             with self.subTest(ca=ca, employees=employees):
                 self.assertEqual(image.classify_size({"Chiffre_Affaire": ca, "Effectif": employees}), expected)
+
+    def test_sizes_are_written_under_the_template_headers(self):
+        wb = load_workbook(ROOT / "Maquette Excel" / "modele_imageeco.xlsx")
+        self.addCleanup(wb.close)
+        ws = wb["Analyse"]
+        entd = pd.concat([enterprises_fixture()] * 4, ignore_index=True).head(10)
+        sizes = ["Grandes Entreprises"] + ["Micro-entreprises"] * 4 + ["Petites Entreprises"] * 3 + ["Moyennes Entreprises"] * 2
+        entd["Taille_Entreprise"] = sizes
+        entd["Chiffre_Affaire"] = [40] + [1] * 4 + [2] * 3 + [25] * 2
+        totals = {"ca": 100, "va": entd["Valeur_Ajoutee"].sum(), "resultat": entd["Resultat"].sum(), "effectif": entd["Effectif"].sum()}
+        image.populate_analyse_sheet(
+            ws, "Essai", image.build_legal_table(entd), image.build_geo_table(entd, ["ABIDJAN", "AUTRES"]),
+            image.build_size_table(entd), totals, "2024",
+        )
+        # Tableau 1 : chaque nombre est sous l'en-tête de sa taille (ligne 12 : SARL, ligne 15 : TOTAL).
+        for column, header, count in [("C8", "Grande entreprise", 1), ("E9", "Micro-entreprise", 4),
+                                      ("G9", "Petite entreprise", 3), ("H9", "Moyenne entreprise", 2), ("I8", "TOTAL", 10)]:
+            with self.subTest(header=header):
+                self.assertTrue(ws[column].value.startswith(header))
+                self.assertEqual([ws[f"{column[0]}{row}"].value for row in (12, 15)], [count, count])
+        # Tableau 3 : chaque valeur est sur la ligne de sa taille, dont le libellé vient de la maquette.
+        self.assertEqual([[ws[f"{column}{row}"].value for column in "ABD"] for row in range(49, 54)],
+                         [["Grande entreprise", 1, 40], ["Moyenne entreprise", 2, 50], ["Petite entreprise", 3, 6],
+                          ["Micro-entreprise", 4, 4], ["TOTAL", 10, 100]])
+        self.assertEqual(ws.page_setup.fitToHeight, 1)
+        self.assertLessEqual({"D52:E52", "F52:G52", "H52:I52", "A55:I58"}, {str(plage) for plage in ws.merged_cells.ranges})
+        self.assertEqual(ws["A17"].value, "Par taille, on observe 4 Micro-entreprises, 3 Petites Entreprises, "
+                                          "2 Moyennes Entreprises et 1 Grandes Entreprises.")
+        self.assertIn("Les PME (micro, petites et moyennes entreprises) contribuent à 60.0% du chiffre d'affaires.", ws["A55"].value)
 
     def test_abbreviated_amounts_keep_decimal_precision_in_french(self):
         for amount, expected in [
@@ -87,7 +119,7 @@ class EconomicCommentsTests(unittest.TestCase):
             image.build_geo_table(entd, ["ABIDJAN", "AUTRES"]),
             image.build_size_table(entd), totals, "2024",
         )
-        comment = self.target["A54"].value
+        comment = self.target["A55"].value
         self.assertIn("négative", comment)
         self.assertIn("-3 Millions FCFA", comment)
         self.assertIn("Petites Entreprises", comment)
@@ -217,6 +249,33 @@ class EconomicCommentsTests(unittest.TestCase):
         self.assertIn("fonds de roulement ressort à N/A FCFA.", comment)
         self.assertIn("coefficient d'endettement est estimé à 50.0%.", comment)
 
+    def test_gap_with_central_totals_is_reported_and_not_given_to_a_category(self):
+        entd = enterprises_fixture()
+        geo, size = image.build_geo_table(entd, ["ABIDJAN", "AUTRES"]), image.build_size_table(entd)
+        reported = ["valeur ajoutée : centrale 1 017, somme des entreprises 12, écart 1 005"]
+        for difference, expected in [(-1.2e-07, []), (1005, reported)]:  # un résidu d'arrondi n'est pas un écart
+            with self.subTest(difference=difference):
+                totals = {"ca": 60, "va": 12 + difference, "resultat": 6, "effectif": 6}
+                _, adjusted, gaps = image.appliquer_totaux_centrale(geo, size, totals)
+                values = adjusted.set_index("Taille")["VA HT"]
+                self.assertEqual(gaps, expected)
+                self.assertEqual([values["GE"], values["ME"], values["PE"], values["Micro"]], [0, 0, 12, 0])
+                self.assertEqual(values["TOTAL"], 12 + difference)
+
+    def test_gap_alerts_are_limited_and_name_each_unit(self):
+        gaps = {f"ACTIVITE {number:03d}": ["effectif : centrale 2, somme des entreprises 1, écart 1"] for number in range(25)}
+        lines = image.alerte_ecarts(gaps)
+        self.assertEqual(len(lines), image.ALERTES_MAX + 1)
+        self.assertEqual(lines[0], "ALERTE écart avec la centrale : ACTIVITE 000 : effectif : centrale 2, somme des entreprises 1, écart 1.")
+        self.assertIn("5 autre(s) unité(s)", lines[-1])
+        self.assertEqual(image.alerte_ecarts({}), [])
+
+    def test_unavailable_central_total_with_known_companies_is_reported(self):
+        entd = enterprises_fixture()
+        geo, size = image.build_geo_table(entd, ["ABIDJAN", "AUTRES"]), image.build_size_table(entd)
+        _, _, gaps = image.appliquer_totaux_centrale(geo, size, {"ca": "N/A", "va": 12, "resultat": 6, "effectif": 6})
+        self.assertEqual(gaps, ["chiffre d'affaires : centrale N/A, somme des entreprises 60, écart N/A"])
+
     def test_legal_comment_excludes_total_and_absent_forms_when_counts_tie(self):
         self.populate_analysis(enterprises_fixture(), ["ABIDJAN", "AUTRES"])
         comment = self.target["A1"].value
@@ -240,6 +299,31 @@ class EconomicCommentsTests(unittest.TestCase):
         self.populate_analysis(entd, ["AUTRES"])
         self.assertNotIn("majoritairement", self.target["A41"].value)
         self.assertIn("6 FCFA", self.target["A41"].value)
+
+
+class RankingTieTests(unittest.TestCase):
+    def test_ties_are_ranked_by_name_then_identifier(self):
+        rows = [("N4", "BETA", "0"), ("N3", "ALPHA", "0"), ("N1", "BETA", "0"), ("N2", "ZETA", "50"), ("N5", None, "0")]
+        orders = []
+        for entries in (rows, rows[::-1]):  # l'ordre de la base ne doit rien changer
+            with tempfile.TemporaryDirectory() as temp:
+                database = str(Path(temp) / "fixture.duckdb")
+                with duckdb.connect(database) as conn:
+                    conn.execute((ROOT / "preparer_base_duckdb/create_required_duckdb_tables.sql").read_text(encoding="utf-8"))
+                    conn.execute("INSERT INTO secteur_activite VALUES ('A010101', 'Activité', 'A0101')")
+                    for ncc, name, amount in entries:
+                        conn.execute("INSERT INTO entreprise (NCC, COD_SECT_ACTI, RAISON_SOCIALE, SIGLE_ENT, SYS_PRAT) "
+                                     "VALUES (?, 'A010101', ?, ?, 'NORMAL')", [ncc, name, ncc])
+                        conn.execute("INSERT INTO resultat (NCC, CODE, MNT_NET_EXO) VALUES (?, 'XB', ?), (?, 'XC', ?)", [ncc, amount] * 2)
+                enterprises = image.load_enterprises_from_duckdb(database, "activite")
+            workbook = Workbook()
+            self.addCleanup(workbook.close)
+            va, ca = workbook.active, workbook.create_sheet()
+            image.populate_classement_va(va, enterprises, "Essai", "2024")
+            image.populate_classement_ca(ca, enterprises)
+            orders.append(([va[f"B{row}"].value for row in range(6, 11)], [ca[f"C{row}"].value for row in range(14, 19)]))
+        self.assertEqual(orders[0], orders[1])
+        self.assertEqual(orders[0], (["N2", "N3", "N1", "N4", "N5"],) * 2)
 
 
 class LegalFormClassificationTests(unittest.TestCase):
@@ -389,20 +473,20 @@ class EconomicWorkspaceTests(unittest.TestCase):
             mocked = patch.object(image, name, return_value=value)
             mocked.start()
             self.addCleanup(mocked.stop)
-        source_patch = patch.object(image, "generate_centrale_source", side_effect=self.create_source)
+        source_patch = patch.object(image, "generate_centrale_sources", side_effect=self.create_source)
         source_patch.start()
         self.addCleanup(source_patch.stop)
 
-    def create_source(self, database, niveau, code, work_dir):
-        path = work_dir / f"source_centrale_{niveau}_{code}.xlsx"
+    def create_source(self, database, niveau, codes, path):
         workbook = Workbook()
-        workbook.active.title = "DIVISION 01"
-        workbook.active["I168"] = 123
-        workbook.active["E264"] = "N/A"
+        workbook.remove(workbook.active)
+        for number, code in enumerate(codes):
+            sheet = workbook.create_sheet(f"DIVISION {code}")
+            sheet["I168"] = 123 + number
+            sheet["E264"] = "N/A"
         workbook.save(path)
         workbook.close()
         self.source_paths.append(path)
-        return path
 
     def produce(self, **kwargs):
         return image.produire_images_economiques("unused.db", str(self.template), "division", ["01"], **kwargs)
@@ -438,6 +522,71 @@ class EconomicWorkspaceTests(unittest.TestCase):
         self.assertTrue(self.sentinel.is_file())
         self.assertTrue(self.source_paths)
         self.assertTrue(all(not path.exists() for path in self.source_paths))
+
+    def several_units(self, count):
+        """Unités de 1 à ``count`` entreprises, toutes calculées par une seule source."""
+        codes = [f"{number:02d}" for number in range(1, count + 1)]
+        entd = pd.concat([enterprises_fixture().head(1).assign(Division=code, RAISON_SOCIALE=f"{code}-{rank}")
+                          for number, code in enumerate(codes, start=1) for rank in range(number)], ignore_index=True)
+        self.enterContext(patch.object(image, "load_enterprises_from_duckdb", return_value=entd))
+        return codes
+
+    def cells(self, archive):
+        with zipfile.ZipFile(archive) as files:
+            content = {}
+            for name in files.namelist():
+                workbook = load_workbook(io.BytesIO(files.read(name)))
+                content[name] = {(ws.title, cell.coordinate): cell.value for ws in workbook for row in ws for cell in row}
+                workbook.close()
+            return content
+
+    def test_parallel_filling_gives_the_same_files_as_one_process(self):
+        codes = self.several_units(5)
+        contents, logs = {}, {}
+        for processes in (1, 2):
+            workspace = self.root / f"images_{processes}"
+            workspace.mkdir()
+            log = io.StringIO()
+            with patch.object(image, "nombre_processus", return_value=processes), contextlib.redirect_stdout(log):
+                output = image.produire_images_economiques("unused.db", str(self.template), "division", codes, work_dir=workspace)
+            contents[processes], logs[processes] = self.cells(output), log.getvalue()
+            self.assertEqual([path.name for path in workspace.iterdir()], ["sorties"])  # ni source ni lot restants
+        self.assertEqual(len(self.source_paths), 2)  # une passe de calcul par production, quel que soit le nombre d'unités
+        self.assertEqual(list(contents[1]), list(contents[2]))
+        self.assertEqual(contents[1], contents[2])
+        for number, code in enumerate(codes):
+            name = next(name for name in contents[2] if f"DIVISION {code})" in name)
+            self.assertIn(f"{123 + number} FCFA", contents[2][name]["BilanTFT", "A134"])
+            self.assertEqual(contents[2][name]["ClassementVA", "A6"], f"{code}-0")
+            self.assertRegex(logs[2], rf"Image économique DIVISION {code} terminée \(\d/5\)")
+        # Écarts de la source factice : mêmes alertes, transmises aussi par les processus séparés.
+        alerts = {processes: [line for line in log.splitlines() if line.startswith(image.PREFIXE_ALERTE)] for processes, log in logs.items()}
+        self.assertEqual(len(alerts[1]), 5)
+        self.assertEqual(alerts[1], alerts[2])
+
+    def test_parallel_failure_names_the_unit_and_stops(self):
+        codes = self.several_units(4)
+        # Une colonne absente fait échouer le remplissage dans le processus séparé.
+        broken = image.load_enterprises_from_duckdb.return_value.drop(columns="Valeur_Ajoutee")
+        with patch.object(image, "load_enterprises_from_duckdb", return_value=broken), \
+                patch.object(image, "nombre_processus", return_value=2):
+            with self.assertRaisesRegex(RuntimeError, r"Le remplissage de l'image 0\d a échoué : KeyError"):
+                image.produire_images_economiques("unused.db", str(self.template), "division", codes, work_dir=self.workspace)
+        self.assertEqual(sorted(path.name for path in self.workspace.iterdir()), ["sorties", "user_file.txt"])
+
+    def test_missing_source_sheet_is_reported(self):
+        codes = self.several_units(2)
+        with patch.object(image, "generate_centrale_sources",
+                          side_effect=lambda database, niveau, codes, path: self.create_source(database, niveau, codes[:1], path)):
+            with self.assertRaisesRegex(KeyError, "DIVISION 02"):
+                image.produire_images_economiques("unused.db", str(self.template), "division", codes, work_dir=self.workspace)
+        self.assertEqual(sorted(path.name for path in self.workspace.iterdir()), ["sorties", "user_file.txt"])
+
+    def test_process_count_stays_bounded(self):
+        with patch.object(image.os, "cpu_count", return_value=12):
+            self.assertEqual([image.nombre_processus(n) for n in (1, 3, 4, 7, 8, 300)], [1, 1, 2, 3, 4, 4])
+        with patch.object(image.os, "cpu_count", return_value=2):
+            self.assertEqual(image.nombre_processus(300), 1)
 
     def test_failure_removes_automatically_owned_workspace(self):
         owned = self.root / "automatically_owned"
