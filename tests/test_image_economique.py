@@ -49,11 +49,11 @@ class EconomicCommentsTests(unittest.TestCase):
             for column in ("E", "F", "G", "H", "I", "J", "K"):
                 self.source[f"{column}{row}"] = value
 
-    def populate_analysis(self, entd, city_order):
+    def populate_analysis(self, entd):
         totals = {"ca": 60, "va": 12, "resultat": 6, "effectif": 6}
         image.populate_analyse_sheet(
             self.target, "Essai", image.build_legal_table(entd),
-            image.build_geo_table(entd, city_order), image.build_size_table(entd), totals, "2023",
+            image.build_geo_table(entd), image.build_size_table(entd), totals, "2023",
         )
 
     def test_size_classification_uses_turnover_or_employment_at_all_boundaries(self):
@@ -77,7 +77,7 @@ class EconomicCommentsTests(unittest.TestCase):
         entd["Chiffre_Affaire"] = [40] + [1] * 4 + [2] * 3 + [25] * 2
         totals = {"ca": 100, "va": entd["Valeur_Ajoutee"].sum(), "resultat": entd["Resultat"].sum(), "effectif": entd["Effectif"].sum()}
         image.populate_analyse_sheet(
-            ws, "Essai", image.build_legal_table(entd), image.build_geo_table(entd, ["ABIDJAN", "AUTRES"]),
+            ws, "Essai", image.build_legal_table(entd), image.build_geo_table(entd),
             image.build_size_table(entd), totals, "2024",
         )
         # Tableau 1 : chaque nombre est sous l'en-tête de sa taille (ligne 12 : SARL, ligne 15 : TOTAL).
@@ -116,7 +116,7 @@ class EconomicCommentsTests(unittest.TestCase):
         totals = {"ca": 60, "va": -3_000_000, "resultat": 6, "effectif": 6}
         image.populate_analyse_sheet(
             self.target, "Essai", image.build_legal_table(entd),
-            image.build_geo_table(entd, ["ABIDJAN", "AUTRES"]),
+            image.build_geo_table(entd),
             image.build_size_table(entd), totals, "2024",
         )
         comment = self.target["A55"].value
@@ -251,7 +251,7 @@ class EconomicCommentsTests(unittest.TestCase):
 
     def test_gap_with_central_totals_is_reported_and_not_given_to_a_category(self):
         entd = enterprises_fixture()
-        geo, size = image.build_geo_table(entd, ["ABIDJAN", "AUTRES"]), image.build_size_table(entd)
+        geo, size = image.build_geo_table(entd), image.build_size_table(entd)
         reported = ["valeur ajoutée : centrale 1 017, somme des entreprises 12, écart 1 005"]
         for difference, expected in [(-1.2e-07, []), (1005, reported)]:  # un résidu d'arrondi n'est pas un écart
             with self.subTest(difference=difference):
@@ -272,12 +272,12 @@ class EconomicCommentsTests(unittest.TestCase):
 
     def test_unavailable_central_total_with_known_companies_is_reported(self):
         entd = enterprises_fixture()
-        geo, size = image.build_geo_table(entd, ["ABIDJAN", "AUTRES"]), image.build_size_table(entd)
+        geo, size = image.build_geo_table(entd), image.build_size_table(entd)
         _, _, gaps = image.appliquer_totaux_centrale(geo, size, {"ca": "N/A", "va": 12, "resultat": 6, "effectif": 6})
         self.assertEqual(gaps, ["chiffre d'affaires : centrale N/A, somme des entreprises 60, écart N/A"])
 
     def test_legal_comment_excludes_total_and_absent_forms_when_counts_tie(self):
-        self.populate_analysis(enterprises_fixture(), ["ABIDJAN", "AUTRES"])
+        self.populate_analysis(enterprises_fixture())
         comment = self.target["A1"].value
         self.assertIn("3 entreprises", comment)
         self.assertIn("SARL", comment)
@@ -287,7 +287,7 @@ class EconomicCommentsTests(unittest.TestCase):
     def test_geo_comment_does_not_claim_a_zero_count_city_is_dominant(self):
         entd = enterprises_fixture()
         entd["Ville"] = "AUTRES"
-        self.populate_analysis(entd, ["ABIDJAN", "AUTRES"])
+        self.populate_analysis(entd)
         comment = self.target["A41"].value
         self.assertNotIn("ABIDJAN", comment)
         self.assertNotIn("majoritairement", comment)
@@ -296,7 +296,7 @@ class EconomicCommentsTests(unittest.TestCase):
     def test_geo_comment_supports_no_named_city_rows(self):
         entd = enterprises_fixture()
         entd["Ville"] = "AUTRES"
-        self.populate_analysis(entd, ["AUTRES"])
+        self.populate_analysis(entd)
         self.assertNotIn("majoritairement", self.target["A41"].value)
         self.assertIn("6 FCFA", self.target["A41"].value)
 
@@ -393,13 +393,14 @@ class EconomicTemplateLayoutTests(unittest.TestCase):
         entd = enterprises_fixture()
         image.populate_analyse_sheet(
             ws, "Essai", image.build_legal_table(entd),
-            image.build_geo_table(entd, ["ABIDJAN", "AUTRES"]),
+            image.build_geo_table(entd),
             image.build_size_table(entd),
             {"ca": 60, "va": 12, "resultat": 6, "effectif": 6}, "2024",
         )
         self.assertEqual(ws["A25"].value, "ABIDJAN")
         self.assertEqual(ws["C25"].value, 3)
         self.assertTrue(all(ws[f"A{row}"].value is None for row in range(26, 38)))
+        self.assertEqual([row for row in range(25, 40) if ws.row_dimensions[row].hidden], list(range(26, 38)))
         self.assertEqual(ws["A38"].value, "AUTRES")
         self.assertEqual(ws["C38"].value, 0)
         self.assertEqual(ws["A39"].value, "TOTAL")
@@ -407,6 +408,34 @@ class EconomicTemplateLayoutTests(unittest.TestCase):
         self.assertEqual(ws["E39"].value, 60)
         self.assertEqual(ws["A28"]._style, old_style)
         self.assertEqual(set(str(item) for item in ws.merged_cells.ranges), old_merges)
+
+    def test_geography_lists_the_main_cities_of_the_unit(self):
+        # V00 : 15 entreprises, V01 : 14... V14 : 1 ; BONON et V13 à égalité (2) ; une ville non renseignée.
+        cities = [f"V{number:02d}" for number in range(15) for _ in range(15 - number)] + ["BONON"] * 2 + ["AUTRES"]
+        cities = [city.replace("V", "VILLE ").translate(str.maketrans("0123456789", "ABCDEFGHIJ")) for city in cities]
+        entd = pd.concat([enterprises_fixture().head(1)] * len(cities), ignore_index=True).assign(Ville=cities)
+        geo = image.build_geo_table(entd).set_index("Localité")["Nombre d'entreprises"]
+        self.assertEqual(list(geo.items())[:2], [("VILLE AA", 15), ("VILLE AB", 14)])
+        self.assertEqual(len(geo), 15)  # 13 villes, AUTRES et TOTAL
+        self.assertEqual(geo["AUTRES"], 2 + 1 + 2 + 1)  # 14e et 15e villes, BONON et non renseignée
+        self.assertEqual(geo["TOTAL"], len(cities))
+        tied = image.villes_principales(pd.Series(["B", "A", "C", "C", "AUTRES", "AUTRES", "AUTRES"]))
+        self.assertEqual(tied, ["C", "A", "B"])
+        self.assertEqual(image.villes_principales(pd.Series(["AUTRES"])), [])
+
+    def test_geo_comment_names_every_city_tied_for_first_place(self):
+        ws = self.workbook["Analyse"]
+        for cities, expected in [
+            (["DALOA", "BONON", "ABIDJAN"], "Les localités qui regroupent le plus d'entreprises renseignées sont, à égalité, ABIDJAN, BONON et DALOA."),
+            (["DALOA", "DALOA", "ABIDJAN"], "La localité qui regroupe le plus d'entreprises renseignées est DALOA."),
+        ]:
+            with self.subTest(cities=cities):
+                entd = enterprises_fixture().assign(Ville=cities)
+                image.populate_analyse_sheet(
+                    ws, "Essai", image.build_legal_table(entd), image.build_geo_table(entd), image.build_size_table(entd),
+                    {"ca": 60, "va": 12, "resultat": 6, "effectif": 6}, "2024",
+                )
+                self.assertTrue(ws["A41"].value.startswith(expected), ws["A41"].value)
 
     def test_rankings_saved_print_areas_cover_all_rows_and_amount_columns(self):
         for sheet, count, expected_bounds in [
@@ -468,7 +497,6 @@ class EconomicWorkspaceTests(unittest.TestCase):
         for name, value in [
             ("infer_exercice", "2023"), ("load_labels", {"01": "Essai"}),
             ("load_enterprises_from_duckdb", enterprises_fixture()),
-            ("determine_global_city_order", ["ABIDJAN", "AUTRES"]),
         ]:
             mocked = patch.object(image, name, return_value=value)
             mocked.start()

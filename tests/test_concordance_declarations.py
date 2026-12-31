@@ -312,7 +312,7 @@ class ConcordanceDeclarations(unittest.TestCase):
         source=self.book("ACTIVITE A010101")
         self.run_function(moteur.resultat_secteur,source,["A010101"])
         data=fixtures.image.load_enterprises_from_duckdb(self.database,"activite")
-        geo=fixtures.image.build_geo_table(data,["ABIDJAN","AUTRES"])
+        geo=fixtures.image.build_geo_table(data)
         tailles=fixtures.image.build_size_table(data)
         self.assertTrue(pd.isna(geo.loc[geo["Localité"]=="TOTAL","Résultat net"].iloc[0]))
         self.assertTrue(pd.isna(tailles.loc[tailles["Taille"]=="TOTAL","Résultat Net"].iloc[0]))
@@ -339,7 +339,7 @@ class ConcordanceDeclarations(unittest.TestCase):
         totaux["effectif"]=0
         analyse=self.book("Analyse").workbook.active
         fixtures.image.populate_analyse_sheet(analyse,"Essai",fixtures.image.build_legal_table(data),
-            fixtures.image.build_geo_table(data,["ABIDJAN","AUTRES"]),fixtures.image.build_size_table(data),totaux,"2024")
+            fixtures.image.build_geo_table(data),fixtures.image.build_size_table(data),totaux,"2024")
         self.assertEqual(analyse["G39"].value,0)
         self.assertEqual(analyse["H53"].value,0)
         self.assertNotIn("N/A",analyse["A41"].value)

@@ -47,7 +47,7 @@ SIZE_LABELS = list(SIZE_CODE_TO_LABEL.values())
 SIZE_CODES_PME = ["ME", "PE", "Micro"]
 # Colonnes du tableau 1 de la maquette : la micro-entreprise y précède la petite et la moyenne.
 LEGAL_COLUMNS = {"Grandes Entreprises": "C", "Micro-entreprises": "E", "Petites Entreprises": "G", "Moyennes Entreprises": "H", "Total": "I"}
-TOP_CITY_COUNT = 13
+TOP_CITY_COUNT = 13  # lignes 25 à 37 du tableau 2 de la maquette
 MISSING_CITY_VALUES = {"", "NAN", "NONE", "NULL", "-", "0"}
 CITY_ALIASES = {
     "ABJ": "ABIDJAN",
@@ -373,25 +373,16 @@ def build_legal_table(entd):
     return pd.concat([table, total_row], ignore_index=True)
 
 
-def determine_global_city_order(database_path: str) -> list[str]:
-    with duckdb.connect(database_path, read_only=True) as conn:
-        rows = conn.execute(
-            """
-            SELECT CAST(VILLE_ENT AS VARCHAR) AS ville
-            FROM entreprise
-            """
-        ).fetchall()
-    cities = pd.Series([row[0] for row in rows]).apply(normalize_city)
-    city_counts = cities.value_counts(sort=False)
-    city_counts = city_counts.sort_values(ascending=False, kind="stable")
-    top_cities = [city for city in city_counts.index.tolist() if city != "AUTRES"][:TOP_CITY_COUNT]
-    return top_cities + ["AUTRES"]
+def villes_principales(villes: pd.Series) -> list[str]:
+    """Villes de l'unité qui comptent le plus d'entreprises ; à égalité, par ordre alphabétique."""
+    nombres = villes[villes != "AUTRES"].value_counts()
+    return sorted(nombres.index, key=lambda ville: (-nombres[ville], ville))[:TOP_CITY_COUNT]
 
 
-def build_geo_table(entd, city_order: list[str]):
+def build_geo_table(entd):
     source = entd.copy()
     source["Ville_geo"] = source["Ville"].apply(normalize_city)
-    top_cities = [city for city in city_order if city != "AUTRES"]
+    top_cities = villes_principales(source["Ville_geo"])
     source["Ville_geo"] = source["Ville_geo"].where(source["Ville_geo"].isin(top_cities), "AUTRES")
     geo = source.groupby("Ville_geo", dropna=False).agg(**{
         "Nombre d'entreprises": ("Ville_geo", "size"),
@@ -399,7 +390,7 @@ def build_geo_table(entd, city_order: list[str]):
         "CA HT": ("Chiffre_Affaire", "sum"),
         "Résultat net": ("Resultat", lambda valeurs: valeurs.sum(min_count=1)),
     })
-    geo = geo.reindex(city_order, fill_value=0).reset_index(names="Localité")
+    geo = geo.reindex([*top_cities, "AUTRES"], fill_value=0).reset_index(names="Localité")
     total_row = pd.DataFrame([{
         "Localité": "TOTAL",
         "Nombre d'entreprises": int(len(entd)),
@@ -612,6 +603,8 @@ def populate_analyse_sheet(ws, label, legal_table, geo_table, size_table, source
     clear_range(ws, 25, 39, "A", "G")
     named_cities = geo_table.loc[~geo_table["Localité"].isin(["AUTRES", "TOTAL"])]
     write_rows_to_columns(ws, 25, ["A", "C", "D", "E", "G"], named_cities[geo_columns].values.tolist())
+    for ligne in range(25, 38):  # unité de moins de 13 villes : pas de lignes vides avant AUTRES
+        ws.row_dimensions[ligne].hidden = ligne >= 25 + len(named_cities)
     for label_geo, target_row in (("AUTRES", 38), ("TOTAL", 39)):
         write_rows_to_columns(ws, target_row, ["A", "C", "D", "E", "G"], geo_table.loc[geo_table["Localité"] == label_geo, geo_columns].values.tolist())
     ws.page_setup.fitToHeight = 1  # le sommaire prévoit la feuille sur une seule page
@@ -633,8 +626,12 @@ def populate_analyse_sheet(ws, label, legal_table, geo_table, size_table, source
     if geo_ranked.empty:
         ws["A41"] = "La répartition disponible ne permet pas d'identifier une localité dominante."
     else:
-        top_city = geo_ranked.iloc[0]
-        ws["A41"] = f"La localité qui regroupe le plus d'entreprises renseignées est {top_city['Localité']}."
+        nombres = geo_ranked["Nombre d'entreprises"]
+        premieres = geo_ranked.loc[nombres == nombres.iloc[0], "Localité"].tolist()
+        if len(premieres) == 1:
+            ws["A41"] = f"La localité qui regroupe le plus d'entreprises renseignées est {premieres[0]}."
+        else:
+            ws["A41"] = f"Les localités qui regroupent le plus d'entreprises renseignées sont, à égalité, {', '.join(premieres[:-1])} et {premieres[-1]}."
     if pd.isna(pd.to_numeric(source_totals["resultat"], errors="coerce")):
         append_text(ws, "A41", " Le résultat net agrégé est indisponible (N/A).")
     else:
@@ -782,7 +779,7 @@ def remplir_image(travail: dict, commun: dict) -> list[str]:
             require_sheet(target_wb, nom) for nom in FEUILLES_MODELE
         )
         legal_table = build_legal_table(entd)
-        geo_table = build_geo_table(entd, commun["city_order"])
+        geo_table = build_geo_table(entd)
         size_table = build_size_table(entd)
         source_totals = populate_bilan_sheet(bilan_ws, source_ws, label, exercice)
         source_totals["effectif"] = populate_effectif_sheet(effectif_ws, source_ws, label, exercice)
@@ -899,7 +896,6 @@ def produire_images_economiques(
     exercice = infer_exercice(database_path)
     labels = load_labels(niveau)
     enterprises = load_enterprises_from_duckdb(database_path, niveau)
-    city_order = determine_global_city_order(database_path)
     groups = {code: group.copy() for code, group in enterprises.groupby("Division", sort=False) if str(code).strip()}
     codes = [str(code).strip() for code in (codes_selectionnes or sorted(groups.keys())) if str(code).strip()]
     if not codes:
@@ -926,7 +922,7 @@ def produire_images_economiques(
         finally:
             source_path.unlink(missing_ok=True)
 
-        commun = {"template": template, "city_order": city_order, "exercice": exercice}
+        commun = {"template": template, "exercice": exercice}
         travaux = [
             {
                 "code": code,

@@ -107,6 +107,10 @@ unités sont calculés en une seule passe (le compteur reste alors à zéro), pu
 classeurs sont remplis en parallèle, par quatre processus au plus
 (`PROCESSUS_MAX` dans `APP/module_image_economique.py`).
 
+Le tableau 2 de la feuille `Analyse` présente les 13 villes qui comptent le plus
+d'entreprises dans l'unité (à égalité, par ordre alphabétique) ; les autres sont
+regroupées dans AUTRES. Les villes diffèrent donc d'une image à l'autre.
+
 Les bases chargées sont consultées en **lecture seule**. La production travaille
 sur une copie de la maquette ; le fichier original reste intact. Les imports
 temporaires sont réutilisés dans la session et libérés lors de leur remplacement
